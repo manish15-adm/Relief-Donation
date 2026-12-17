@@ -1,0 +1,53 @@
+# UC61 ReliefMatch - production compose used by the Sarjan 2.0 deploy portal.
+# The portal injects PORT; only the frontend publishes it. Everything else stays on the private network.
+# Settings come from .env.prod (renamed to .env by the pipeline). It holds no real secrets.
+services:
+  database:
+    build: ./database
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: uc61
+      POSTGRES_USER: uc61
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    volumes:
+      - dbdata:/var/lib/postgresql
+
+  ai-service:
+    build: ./ai-service
+    restart: unless-stopped
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      DB_URL: jdbc:postgresql://database:5432/uc61
+      DB_USER: uc61
+      DB_PASSWORD: ${DB_PASSWORD}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      SHOW_DEMO_PASSWORD: ${SHOW_DEMO_PASSWORD:-true}
+      MAP_TILE_URL: ${MAP_TILE_URL:-}
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${PORT}:8080"
+
+volumes:
+  dbdata:

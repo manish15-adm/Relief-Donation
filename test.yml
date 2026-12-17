@@ -1,0 +1,61 @@
+# Builds and starts the whole system exactly like the deploy portal, then runs the tests against it:
+# the demo flow (smoke test), the real-browser screens (UI test) and the map with danger zones (map test).
+# Runs on every upload (push) or by hand from the Actions tab. Screenshots are saved as a download.
+name: Build and test ReliefMatch
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Prepare settings like the portal (.env.prod -> .env)
+        run: cp .env.prod .env && echo "PORT=8080" >> .env
+
+      - name: Build all containers (unit tests run inside the builds)
+        run: docker compose -f docker-compose.prod.yml build
+
+      - name: Start the system
+        run: docker compose -f docker-compose.prod.yml up -d
+
+      - name: Wait until the system is healthy (up to 6 minutes)
+        run: |
+          for i in $(seq 1 72); do
+            if curl -fs http://localhost:8080/api/health; then echo; exit 0; fi
+            sleep 5
+          done
+          docker compose -f docker-compose.prod.yml ps
+          docker compose -f docker-compose.prod.yml logs --tail=80
+          echo "The system did not become healthy"; exit 1
+
+      - name: Install the test tool (the runner already has Google Chrome)
+        run: pip install playwright
+
+      - name: Demo flow (smoke test)
+        run: python ci/smoke_test.py http://localhost:8080
+
+      - name: Screens in a real browser (UI test)
+        run: python ci/ui_test.py http://localhost:8080 shots/ui
+
+      - name: Map and danger zones (map test)
+        run: python ci/map_test.py http://localhost:8080 shots/map
+
+      - name: Many people at the same moment (load test, 100 people)
+        run: python ci/load_test.py http://localhost:8080 100
+
+      - name: Show the logs if something failed
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml logs --tail=120
+
+      - name: Save the pictures of the running screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: shots/
+          if-no-files-found: ignore
