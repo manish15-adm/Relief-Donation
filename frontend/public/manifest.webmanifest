@@ -1,0 +1,15 @@
+{
+  "name": "ReliefMatch – Donation and Need Matcher",
+  "short_name": "ReliefMatch",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF4E2",
+  "theme_color": "#0A4650",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
