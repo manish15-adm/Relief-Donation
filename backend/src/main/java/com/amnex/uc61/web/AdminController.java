@@ -15,6 +15,8 @@ import com.amnex.uc61.web.Dto.UserRequest;
 import com.amnex.uc61.web.Dto.UserView;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.time.LocalDate;
+import org.springframework.web.bind.annotation.RequestParam;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -44,6 +46,14 @@ public class AdminController {
         this.notifications = notifications;
         this.transport = transport;
         this.audit = audit;
+    }
+
+    @GetMapping("/receipts")
+    public List<Map<String,Object>> receipts(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,
+       @RequestParam(name="before",required=false) Long before,@RequestParam(name="search",required=false) String search,
+       @RequestParam(name="from",required=false) LocalDate from,@RequestParam(name="to",required=false) LocalDate to) {
+        AuthService.requireRole(user,"ADMIN");
+        return audit.receipts(before,search,from,to);
     }
 
     // ---------------------------------------------------------------- users

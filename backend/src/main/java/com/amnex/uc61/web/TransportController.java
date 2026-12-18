@@ -31,6 +31,19 @@ public class TransportController {
         return transport.jobs(user);
     }
 
+    @GetMapping("/nearby")
+    public List<Map<String,Object>> nearby(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user) {
+        AuthService.requireRole(user,"TRANSPORT");
+        return transport.nearby(user);
+    }
+
+    @PostMapping("/{id}/claim")
+    public Map<String,Object> claim(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,@PathVariable("id") Long id) {
+        AuthService.requireRole(user,"TRANSPORT");
+        transport.claim(user,id);
+        return Map.of("saved",true);
+    }
+
     /** action: accept, decline or picked-up. */
     @PostMapping("/{id}/action/{action}")
     public Map<String, Object> act(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,

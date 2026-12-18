@@ -123,7 +123,7 @@ export default function Account({ user, demo, onUser }: { user: User; demo: Demo
               <p className="notice"><IconInfo size={18} /> This is a shared demonstration account, so its password cannot be changed while demo mode is on.</p>
             ) : (
               <form onSubmit={changePassword}>
-                <label>{t('a.current')}{user.createdVia === 'PHONE' && <span className="hint">{t('a.currentYear')}</span>}
+                <label>{t('a.current')}
                   <input id="pw-current" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} maxLength={200} required />
                 </label>
                 <label>{t('a.new')}<input id="pw-next" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} maxLength={100} required /></label>

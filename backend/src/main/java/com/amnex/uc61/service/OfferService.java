@@ -283,12 +283,13 @@ public class OfferService {
             return Plan.EMPTY;
         }
         List<String> codes = toMatch.stream().map(m -> (String) m.get("itemCode")).distinct().toList();
-        List<Map<String, Object>> needs = openNeeds(codes, req.lat(), req.lon(), false);
+        List<Map<String, Object>> needs = openNeeds(codes, req.lat(), req.lon(), false, "PICKUP".equalsIgnoreCase(req.deliveryMode()));
         if (req.targetNeedId() != null) {
             // Donor chose a specific camp's need: that item goes only to that need, wherever the donor is.
             String targetItem = needs.stream()
                     .filter(n -> req.targetNeedId().equals(((Number) n.get("needId")).longValue()))
                     .map(n -> (String) n.get("itemCode")).findFirst().orElse(null);
+            if (targetItem == null) throw new ApiException(HttpStatus.CONFLICT,"This camp requirement is no longer open. Choose another verified need.");
             if (targetItem != null) {
                 needs = needs.stream().filter(n -> !targetItem.equals(n.get("itemCode"))
                         || req.targetNeedId().equals(((Number) n.get("needId")).longValue())).toList();
@@ -300,17 +301,61 @@ public class OfferService {
         return new Plan(needs, plan(toMatch, needs, req.lat(), req.lon(), isCorporate(user, req)), List.of());
     }
 
+    /** Preview near matches without creating an offer or reserving stock. */
+    public Plan planNearPreview(CurrentUser user, OfferRequest req, List<Map<String,Object>> known, Plan exact) {
+        if(!settings.flag("nearMatch") || req.targetNeedId()!=null) return Plan.EMPTY;
+        Map<Integer,Integer> used=new HashMap<>();
+        Map<Long,Integer> usedNeeds=new HashMap<>();
+        for(Map<String,Object> a:exact.allocations()){
+            int q=((Number)a.get("quantity")).intValue();
+            used.merge(((Number)a.get("lineIndex")).intValue(),q,Integer::sum);
+            usedNeeds.merge(((Number)a.get("needId")).longValue(),q,Integer::sum);
+        }
+        List<Map<String,Object>> left=new ArrayList<>();
+        for(Map<String,Object> l:known){
+            int idx=((Number)l.get("index")).intValue();
+            int q=((Number)l.get("quantity")).intValue()-used.getOrDefault(idx,0);
+            if(Boolean.TRUE.equals(l.get("accepted")) && q>0)left.add(matchLine(idx,(String)l.get("itemCode"),q));
+        }
+        if(left.isEmpty())return Plan.EMPTY;
+        List<String> codes=left.stream().map(l->(String)l.get("itemCode")).distinct().toList();
+        List<Map<String,Object>> needs=openNeeds(codes,req.lat(),req.lon(),true,"PICKUP".equalsIgnoreCase(req.deliveryMode()));
+        for(Map<String,Object> n:needs)n.put("remaining",Math.max(0,((Number)n.get("remaining")).intValue()-usedNeeds.getOrDefault(((Number)n.get("needId")).longValue(),0)));
+        needs=needs.stream().filter(n->((Number)n.get("remaining")).intValue()>0).toList();
+        if(needs.isEmpty())return Plan.EMPTY;
+        return new Plan(needs,plan(left,needs,req.lat(),req.lon(),isCorporate(user,req)),List.of());
+    }
+
     /** Open verified needs for these items (or, for near matches, needs these items may stand in for). */
-    private List<Map<String, Object>> openNeeds(List<String> codes, double lat, double lon, boolean substitutes) {
-        return jdbc.sql("SELECT n.id AS \"needId\", n.camp_id AS \"campId\", c.name AS \"campName\","
+    private List<Map<String, Object>> openNeeds(List<String> codes, double lat, double lon, boolean substitutes, boolean pickup) {
+        List<Map<String, Object>> candidates = jdbc.sql("SELECT n.id AS \"needId\", n.camp_id AS \"campId\", c.name AS \"campName\", c.address AS \"campAddress\", (SELECT name FROM item WHERE code=n.item_code) AS \"neededItemName\","
                         + (substitutes ? " s.offer_item" : " n.item_code") + " AS \"itemCode\","
-                        + " (n.quantity - n.allocated) AS remaining, n.priority, c.lat, c.lon," + DISTANCE_KM
+                        + " (n.quantity - n.allocated) AS remaining, n.priority, n.quantity AS \"requiredQuantity\", n.stock_on_hand AS \"stockOnHand\", c.lat, c.lon," + DISTANCE_KM
                         + " FROM need n JOIN camp c ON c.id = n.camp_id"
                         + (substitutes ? " JOIN item_substitute s ON s.need_item = n.item_code" : "")
-                        + " WHERE n.status = 'VERIFIED' AND n.quantity > n.allocated AND "
+                        + " WHERE c.status = 'VERIFIED' AND n.status = 'VERIFIED' AND n.quantity > n.allocated AND "
                         + (substitutes ? "s.offer_item" : "n.item_code") + " IN (:codes)")
                 .param("lon", lon).param("lat", lat).param("codes", codes)
                 .query().listOfRows();
+        Map<Long,Integer> available = new HashMap<>();
+        for (Map<String,Object> n : candidates) {
+            int quantity = Math.max(1,((Number)n.get("requiredQuantity")).intValue());
+            int remaining = ((Number)n.get("remaining")).intValue();
+            Number stock = (Number)n.get("stockOnHand");
+            int slots = pickup ? available.computeIfAbsent(((Number)n.get("campId")).longValue(), this::pickupCapacity) : 0;
+            int shortage = (int)Math.round(1000.0 * remaining / quantity);
+            int stockBonus = stock == null ? 0 : (int)Math.round(500.0 * quantity / (quantity + Math.max(0, stock.doubleValue())));
+            int transportBonus = pickup ? Math.min(500, slots * 50) : 0;
+            n.put("rankBonus", shortage + stockBonus + transportBonus);
+        }
+        return candidates;
+    }
+
+    /** Estimated job slots of active partners serving a camp. A planning signal, not a reservation or a payload limit. */
+    private int pickupCapacity(long campId) {
+        return jdbc.sql("SELECT COALESCE(sum(GREATEST(0,p.max_open_jobs-(SELECT count(*) FROM allocation a WHERE a.partner_id=p.id AND a.status='SCHEDULED'))),0)::int"
+                + " FROM transport_partner p JOIN camp c ON c.id=? WHERE p.active AND EXISTS (SELECT 1 FROM app_user u WHERE u.partner_id=p.id AND u.role='TRANSPORT' AND u.active AND u.approval='APPROVED') AND (p.districts='ALL' OR p.districts ILIKE '%' || c.district || '%')")
+                .param(campId).query(Integer.class).single();
     }
 
     /**
@@ -322,6 +367,27 @@ public class OfferService {
     @Transactional
     public Long save(CurrentUser user, OfferRequest req, String channel, String text, String language,
                      String method, List<Map<String, Object>> lines, PhotoCheck.Photo photo, Plan plan) {
+        return saveInternal(user,req,channel,text,language,method,lines,photo,plan,false);
+    }
+
+    /** Save exactly the reviewed plan. No silent reallocation and no partial save if capacity changes. */
+    @Transactional
+    public Long saveConfirmed(CurrentUser user, OfferRequest req, String channel, String text, String language,
+                     String method, List<Map<String,Object>> lines, PhotoCheck.Photo photo, Plan exact, Plan near) {
+        checkDeliveryChoice(user,req);
+        List<Map<String,Object>> all=new ArrayList<>(exact.needs());all.addAll(near.needs());
+        if(!all.isEmpty())lockCamps(all);
+        Long id=saveInternal(user,req,channel,text,language,method,lines,photo,exact,true);
+        if(!near.allocations().isEmpty()){
+            List<Long> ids=jdbc.sql("SELECT id FROM offer_line WHERE offer_id=? ORDER BY id").param(id).query(Long.class).list();
+            saveNearInternal(id,new Plan(near.needs(),near.allocations(),ids),true);
+        }
+        return id;
+    }
+    private static ApiException stalePlan() {return new ApiException(HttpStatus.CONFLICT,"Camp requirements changed. Nothing was saved. Please find matches again and review the updated summary.");}
+
+    private Long saveInternal(CurrentUser user, OfferRequest req, String channel, String text, String language,
+                     String method, List<Map<String,Object>> lines, PhotoCheck.Photo photo, Plan plan, boolean strict) {
         boolean corporate = isCorporate(user, req);
         boolean pickup = "PICKUP".equalsIgnoreCase(req.deliveryMode());
         LocalDate pickupDay = pickup ? pickupDay(req.pickupDate(), req.pickupWindow(), LocalDateTime.now(INDIA))
@@ -363,6 +429,7 @@ public class OfferService {
                 int wanted = Math.min(((Number) a.get("quantity")).intValue(), open.getOrDefault(index, 0));
                 int given = allocate(lineIdAt(lineIds, index), ((Number) a.get("needId")).longValue(), wanted, km(a),
                         false, pickup);
+                if(strict && (given!=((Number)a.get("quantity")).intValue())) throw stalePlan();
                 open.merge(index, -given, Integer::sum);
                 overtaken = overtaken || given < wanted;
             }
@@ -404,7 +471,7 @@ public class OfferService {
         if (left.isEmpty()) {
             return Plan.EMPTY;
         }
-        Map<String, Object> offer = jdbc.sql("SELECT donor_lat, donor_lon, corporate FROM offer WHERE id = ?")
+        Map<String, Object> offer = jdbc.sql("SELECT donor_lat, donor_lon, corporate, delivery_mode FROM offer WHERE id = ?")
                 .param(offerId).query().singleRow();
         double lat = ((Number) offer.get("donor_lat")).doubleValue();
         double lon = ((Number) offer.get("donor_lon")).doubleValue();
@@ -415,7 +482,7 @@ public class OfferService {
             lineIds.add(((Number) l.get("id")).longValue());
         }
         List<String> codes = lines.stream().map(m -> (String) m.get("itemCode")).distinct().toList();
-        List<Map<String, Object>> needs = openNeeds(codes, lat, lon, true);
+        List<Map<String, Object>> needs = openNeeds(codes, lat, lon, true, "PICKUP".equals(offer.get("delivery_mode")));
         if (needs.isEmpty()) {
             return Plan.EMPTY;
         }
@@ -427,7 +494,9 @@ public class OfferService {
      * a coordinator approves or declines it. Returns true if at least one proposal was saved.
      */
     @Transactional
-    public boolean saveNear(Long offerId, Plan plan) {
+    public boolean saveNear(Long offerId, Plan plan) {return saveNearInternal(offerId,plan,false);}
+
+    private boolean saveNearInternal(Long offerId,Plan plan,boolean strict) {
         if (plan.allocations().isEmpty()) {
             return false;
         }
@@ -443,10 +512,12 @@ public class OfferService {
         for (Map<String, Object> a : plan.allocations()) {
             Long lineId = lineIdAt(plan.lineIds(), ((Number) a.get("lineIndex")).intValue());
             if (lineId == null || !open.containsKey(lineId)) {
+                if(strict)throw stalePlan();
                 continue;
             }
             int given = allocate(lineId, ((Number) a.get("needId")).longValue(),
                     Math.min(((Number) a.get("quantity")).intValue(), open.get(lineId)), km(a), true, pickup);
+            if(strict && given!=((Number)a.get("quantity")).intValue())throw stalePlan();
             open.merge(lineId, -given, Integer::sum);
             if (given > 0) {
                 any = true;
@@ -535,13 +606,33 @@ public class OfferService {
         List<Map<String, Object>> plan;
         try {
             Map<String, Object> reply = ai.match(lines, needs, lat, lon, corporate);
-            plan = new ArrayList<>((List<Map<String, Object>>) reply.getOrDefault("allocations", List.of()));
+            plan = "v0.8".equals(reply.get("matchingVersion"))
+                    ? new ArrayList<>((List<Map<String, Object>>) reply.getOrDefault("allocations", List.of()))
+                    : advancedPlan(lines, needs, corporate); // supports the already-built v0.7 AI service
         } catch (RuntimeException e) {
             log.warn("The matcher did not answer, using the simple plan: {}", e.getMessage());
-            plan = simplePlan(lines, needs);
+            plan = advancedPlan(lines, needs, corporate);
         }
         plan.sort(Comparator.comparingLong(a -> ((Number) a.get("needId")).longValue()));
         return plan;
+    }
+
+    /** Ranked fallback if the enhanced OR-Tools image has not been rebuilt. Respect line and need bounds. */
+    public static List<Map<String,Object>> advancedPlan(List<Map<String,Object>> lines,List<Map<String,Object>> needs,boolean corporate) {
+        Map<Long,Integer> remaining=new HashMap<>();
+        for(Map<String,Object> n:needs) remaining.put(((Number)n.get("needId")).longValue(),((Number)n.get("remaining")).intValue());
+        List<Map<String,Object>> result=new ArrayList<>();
+        for(Map<String,Object> line:lines) {
+            int left=((Number)line.get("quantity")).intValue(); int used=0;
+            for(Map<String,Object> n:byUrgencyThenDistance(needs,(String)line.get("itemCode"))) {
+                if(left<=0||(!corporate&&used>=2)) break;
+                long id=((Number)n.get("needId")).longValue(); int take=Math.min(left,remaining.getOrDefault(id,0));
+                if(take<=0)continue;
+                Map<String,Object> a=new LinkedHashMap<>();a.put("lineIndex",line.get("index"));a.put("needId",id);a.put("quantity",take);a.put("distanceKm",n.get("distanceKm"));
+                result.add(a);remaining.merge(id,-take,Integer::sum);left-=take;used++;
+            }
+        }
+        return result;
     }
 
     /** Fallback without the optimiser: each item goes to the most urgent need first, then the nearest. */
@@ -578,7 +669,7 @@ public class OfferService {
                     case "HIGH" -> 0;
                     case "MEDIUM" -> 1;
                     default -> 2;
-                }).thenComparingDouble(OfferService::km)).toList();
+                }).thenComparingDouble(n -> km(n) * 10 - (n.get("rankBonus") instanceof Number b ? b.doubleValue() : 0))).toList();
     }
 
     /** Locks every camp among the candidate needs, lowest number first: no two offers can block each other. */
@@ -600,8 +691,8 @@ public class OfferService {
         if (lineId == null || wanted <= 0) {
             return 0;
         }
-        List<Map<String, Object>> rows = jdbc.sql("SELECT camp_id, quantity - allocated AS remaining FROM need"
-                        + " WHERE id = ? AND status = 'VERIFIED'" + (proposed ? "" : " FOR UPDATE"))
+        List<Map<String, Object>> rows = jdbc.sql("SELECT camp_id, quantity - allocated AS remaining, priority, stock_on_hand FROM need"
+                        + " WHERE id = ? AND status = 'VERIFIED' AND EXISTS (SELECT 1 FROM camp c WHERE c.id=need.camp_id AND c.status='VERIFIED') FOR UPDATE")
                 .param(needId).query().listOfRows();
         if (rows.isEmpty()) {
             return 0;
@@ -610,19 +701,24 @@ public class OfferService {
         if (qty <= 0) {
             return 0;
         }
+        Map<String,Object> snapshot=rows.get(0);
+        String context="Verified need · " + snapshot.get("priority") + " priority · " + String.format(java.util.Locale.ROOT,"%.1f",km) + " km straight-line · " + snapshot.get("remaining") + " open before placement · "
+                + (snapshot.get("stock_on_hand")==null ? "camp stock not reported" : "reported stock " + snapshot.get("stock_on_hand"))
+                + (pickup ? " · estimated eligible pickup slots " + pickupCapacity(((Number)snapshot.get("camp_id")).longValue()) : " · self delivery")
+                + (proposed ? " · near match requires approval" : "");
         if (proposed) {
-            jdbc.sql("INSERT INTO allocation (offer_line_id, need_id, quantity, distance_km, status, near_match)"
-                            + " VALUES (?, ?, ?, ?, 'PROPOSED', TRUE)")
-                    .param(lineId).param(needId).param(qty).param(km).update();
+            jdbc.sql("INSERT INTO allocation (offer_line_id, need_id, quantity, distance_km, status, near_match, match_context)"
+                            + " VALUES (?, ?, ?, ?, 'PROPOSED', TRUE, ?)")
+                    .param(lineId).param(needId).param(qty).param(km).param(context).update();
             return qty;
         }
         long campId = ((Number) rows.get(0).get("camp_id")).longValue();
         LocalDateTime start = slots.nextFreeSlot(campId);
         jdbc.sql("UPDATE need SET allocated = allocated + ? WHERE id = ?").param(qty).param(needId).update();
         Long allocationId = jdbc.sql("INSERT INTO allocation (offer_line_id, need_id, quantity, distance_km,"
-                        + " slot_start, slot_end) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+                        + " slot_start, slot_end, match_context) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
                 .param(lineId).param(needId).param(qty).param(km)
-                .param(Timestamp.valueOf(start)).param(Timestamp.valueOf(start.plusHours(1)))
+                .param(Timestamp.valueOf(start)).param(Timestamp.valueOf(start.plusHours(1))).param(context)
                 .query(Long.class).single();
         if (pickup) {
             transport.request(allocationId, campId, null);
@@ -793,9 +889,11 @@ public class OfferService {
         return out;
     }
 
-    public List<OfferView> mine(CurrentUser user) {
-        List<Long> ids = jdbc.sql("SELECT id FROM offer WHERE donor_id = ? ORDER BY id DESC LIMIT 20")
-                .param(user.id()).query(Long.class).list();
+    public List<OfferView> mine(CurrentUser user) { return mine(user,0); }
+
+    public List<OfferView> mine(CurrentUser user,int offset) {
+        List<Long> ids = jdbc.sql("SELECT id FROM offer WHERE donor_id = ? ORDER BY id DESC LIMIT 20 OFFSET ?")
+                .param(user.id()).param(offset).query(Long.class).list();
         return ids.stream().map(this::get).toList();
     }
 
@@ -819,7 +917,10 @@ public class OfferService {
 
     /** Camp confirms the goods arrived: the need's delivered count goes up and the donor is thanked. */
     @Transactional
-    public void markDelivered(CurrentUser user, Long allocationId) {
+    public void markDelivered(CurrentUser user, Long allocationId) { markDelivered(user,allocationId,false); }
+
+    @Transactional
+    public void markDelivered(CurrentUser user, Long allocationId, boolean proofFollows) {
         List<Map<String, Object>> rows = jdbc.sql(ALLOCATION_FOR_CHANGE + "AND a.status = 'SCHEDULED'"
                 + " FOR UPDATE OF a").param(allocationId).query().listOfRows();
         if (rows.isEmpty()) {
@@ -827,14 +928,15 @@ public class OfferService {
         }
         Map<String, Object> row = rows.get(0);
         int qty = ((Number) row.get("quantity")).intValue();
-        jdbc.sql("UPDATE allocation SET status = 'DELIVERED', delivered_at = now() WHERE id = ?")
-                .param(allocationId).update();
+        jdbc.sql("UPDATE allocation SET status = 'DELIVERED', delivered_at = now(), receipt_recorded_by=? WHERE id = ?")
+                .param(user.id()).param(allocationId).update();
         jdbc.sql("UPDATE need SET delivered = delivered + ? WHERE id = ?").param(qty)
                 .param(((Number) row.get("need_id")).longValue()).update();
         notifications.toUser(((Number) row.get("donor_id")).longValue(), "THANKS", "Thank you. " + row.get("camp_name")
                 + " has received your " + qty + " " + row.get("unit") + " of " + row.get("item_name") + ".",
                 "my-offers");
         audit.log(user.username(), "DELIVERY_RECEIVED", "allocation " + allocationId);
+        if(!proofFollows)audit.receipt(allocationId);
     }
 
     /**

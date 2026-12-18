@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api, resetConfig, type User } from './api';
-import { IconCheck, IconDownload, IconInfo, IconKey } from './Icons';
-import { exportCsv, Page } from './Page';
+import { IconCheck, IconInfo, IconKey } from './Icons';
+import { Page } from './Page';
+import { AuditRegister } from './AuditRegister';
+import LoadTest from './LoadTest';
 
-type AuditRow = { id: number; username: string; action: string; detail: string | null; at: string };
 type Health = { backend?: string; database?: string; aiService?: { status?: string; llmConfigured?: boolean } };
 type AiStatus = {
   savedInApp: boolean; baseUrl: string; model: string; keySaved: boolean; keyEnding: string; serviceUp: boolean;
@@ -24,25 +25,10 @@ type Sim = {
 type Settings = { features: Record<string, boolean>; googleMapsKeySaved: boolean };
 type Message = { id: number; kind: string; body: string; toName: string; toRole: string; phone: string; at: string; read: boolean };
 
-const ACTION_TEXT: Record<string, string> = {
-  LOGIN: 'signed in', LOGIN_FAILED: 'failed to sign in', NEED_POSTED: 'posted a need', NEED_VERIFIED: 'verified a need',
-  NEED_REJECTED: 'sent a need back', OFFER_MADE: 'made an offer', DELIVERY_RECEIVED: 'received a delivery',
-  CAMP_ADDED: 'added a camp location', CAMP_VERIFIED: 'confirmed a camp location', DEMO_RESET: 'reset the demo data',
-  DONOR_REGISTERED: 'signed up with a mobile number', VOLUNTEER_REGISTERED: 'registered as a volunteer',
-  REGISTRATION_APPROVED: 'approved a registration', REGISTRATION_REJECTED: 'rejected a registration',
-  USER_ADDED: 'added a user', USER_SWITCHED_ON: 'switched an account on', USER_SWITCHED_OFF: 'switched an account off',
-  PROFILE_UPDATED: 'updated contact details', PASSWORD_CHANGED: 'changed their password', PHOTO_SENT_BACK: 'had a photo sent back',
-  NEAR_MATCH_APPROVED: 'approved a near match', NEAR_MATCH_DECLINED: 'declined a near match',
-  DELIVERY_CANCELLED: 'cancelled a delivery', DELIVERY_NOT_ARRIVED: 'marked a delivery as not arrived',
-  PICKUP_ACCEPT: 'accepted a pickup', PICKUP_PICKED_UP: 'picked up a donation', PICKUP_DECLINE: 'declined a pickup',
-  PICKUP_ASSIGNED: 'assigned a pickup', AI_CONNECTION_SAVED: 'saved the AI connection', AI_CONNECTION_REMOVED: 'removed the AI connection',
-  AI_ACCURACY_CHECK: 'ran the accuracy check', SIMULATION_RUN: 'ran the simulation', FEATURE_SWITCH: 'changed a feature switch',
-  MAP_KEY_SAVED: 'changed the map key',
-};
 const FEATURES: [string, string, string][] = [
   ['nearMatch', 'Near matches', 'An offered item close to what a camp asked for is held for a coordinator to approve.'],
   ['pickup', 'Pickup by transport partners', 'Donors can ask for their items to be collected.'],
-  ['phoneSignIn', 'Donor sign-in with a mobile number', 'Donors sign in with mobile number and year of birth, without a form.'],
+  ['phoneSignIn', 'Donor sign-in with a mobile number', 'Donors register once and return with their mobile number and password.'],
   ['volunteerSignup', 'Volunteer registration', 'Volunteers can ask for an account, which an administrator approves.'],
 ];
 const pct = (n: number) => `${Math.round(n * 10) / 10}%`;
@@ -50,10 +36,10 @@ const pct = (n: number) => `${Math.round(n * 10) / 10}%`;
 export default function Admin({ user }: { user: User }) {
   const admin = user.role === 'ADMIN';
   const tabs: [string, string][] = [['status', 'Status'], ['sim', 'Simulation'], ['ai', 'AI model'],
-    ...(admin ? [['settings', 'Settings'], ['messages', 'Messages sent']] as [string, string][] : []), ['audit', 'Audit trail']];
+    ...(admin ? [['settings', 'Settings'], ['messages', 'Messages sent'], ['receipts','Donation records'], ['audit','Audit trail'], ['load-test','Capacity test']] as [string, string][] : [])];
   const [tab, setTab] = useState('status');
   return (
-    <Page title="System" sub="Service status, the AI model, the simulation behind the results, settings and the record of who did what.">
+    <Page visualTab={tab} title="System" sub="Service status, the AI model, the simulation behind the results, settings and the record of who did what.">
       <div className="tabs-inline" role="tablist">
         {tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} data-tab={id} onClick={() => setTab(id)}>{label}</button>)}
       </div>
@@ -62,7 +48,9 @@ export default function Admin({ user }: { user: User }) {
       {tab === 'ai' && <AiModel admin={admin} />}
       {tab === 'settings' && admin && <SettingsPanel />}
       {tab === 'messages' && admin && <Messages />}
-      {tab === 'audit' && <Audit />}
+      {tab === 'receipts' && admin && <AuditRegister kind="receipts"/>}
+      {tab === 'audit' && admin && <AuditRegister kind="activity"/>}
+      {tab === 'load-test' && admin && <LoadTest/>}
     </Page>
   );
 }
@@ -72,6 +60,8 @@ function Status({ admin }: { admin: boolean }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [resetAvailable,setResetAvailable]=useState(false);
+  useEffect(()=>{if(admin)api<{showPassword:boolean}>('/auth/demo-info').then(x=>setResetAvailable(x.showPassword)).catch(()=>undefined)},[admin]);
   useEffect(() => { api<Health>('/health').then(setHealth).catch((e) => setError(e.message)); }, []);
   const reset = async () => {
     if (!confirming) { setConfirming(true); return; }
@@ -99,9 +89,9 @@ function Status({ admin }: { admin: boolean }) {
           <div className="service" key={name}><span className={ok ? 'pulse' : 'pulse amber'} /><div><b>{name}</b><span>{text}</span></div></div>
         ))}
       </div>
-      {admin && (
+      {admin && resetAvailable && (
         <div className="reset-box">
-          <div><h3>Demonstration rehearsal</h3><p>Removes all needs, offers, deliveries, messages, photos, added camps and every account that was not in the starting data. Settings are kept.</p></div>
+          <div><h3>Demonstration rehearsal</h3><p>Resets shared synthetic demo data only. Reset is blocked if any registered accounts exist, to protect donation history. Settings are kept.</p></div>
           <button id="reset-demo" onClick={reset}>{confirming ? 'Click again to confirm' : 'Reset to the starting data'}</button>
         </div>
       )}
@@ -208,7 +198,7 @@ function AiModel({ admin }: { admin: boolean }) {
           <h2><IconKey size={20} /> Connection to the approved AI model</h2>
           <p className="muted small">With a model connected, offers are read by the model, photos are looked at (and sent back if they do not show relief items), and messages to donors are written by it. Without one, keyword rules do the reading and photos are read from the donor's note.</p>
           <dl className="kv">
-            <dt>In use now</dt><dd>{status?.savedInApp ? `${status.model} (saved here)` : status?.environmentConfigured ? 'Model from the server settings' : 'Keyword rules, no model'}</dd>
+            <dt>Preferred map</dt><dd>{status?.savedInApp ? `${status.model} (saved here)` : status?.environmentConfigured ? 'Model from the server settings' : 'Keyword rules, no model'}</dd>
             {status?.keySaved && <><dt>Key</dt><dd>saved, ends in …{status.keyEnding || '****'}</dd></>}
             {status?.usage && status.usage.calls > 0 && <><dt>Use since start</dt><dd>{status.usage.calls} calls, {status.usage.failures} failed, about {status.usage.averageMs} ms each, {status.usage.promptTokens + status.usage.completionTokens} tokens</dd></>}
             {status?.usage?.lastError && <><dt>Last problem</dt><dd>{status.usage.lastError}</dd></>}
@@ -287,12 +277,12 @@ function SettingsPanel() {
       </section>
       <section className="card">
         <h2>Map</h2>
-        <p className="muted small">Without a key the app shows a free, zoomable map (OpenStreetMap) and uses Google only for directions and pasted links. With a Google Maps Platform key, every map in the app becomes a Google map. Google needs a billing account for such a key; restrict the key to this site's address.</p>
-        <dl className="kv"><dt>In use now</dt><dd>{settings?.googleMapsKeySaved ? 'Google Maps' : 'OpenStreetMap'}</dd></dl>
+        <p className="muted small">Use one authorised Google Maps key with your free trial or usage allowance and billing controls. If Google is unavailable, the app switches to the configured alternative tile map, then the offline map if necessary. No automatic key rotation. Restrict your browser key to this site and the Maps JavaScript API.</p>
+        <dl className="kv"><dt>Preferred map</dt><dd>{settings?.googleMapsKeySaved ? 'Google Maps' : 'OpenStreetMap'}</dd></dl>
         <label>Google Maps key<input id="map-key" type="password" autoComplete="off" value={mapKey} onChange={(e) => setMapKey(e.target.value)} maxLength={120} /></label>
         <div className="row gap">
           <button className="primary" disabled={!mapKey} onClick={() => save({ googleMapsKey: mapKey }, 'Map key saved. Open any map to see it.').then(() => setMapKey(''))}>Save the key</button>
-          {settings?.googleMapsKeySaved && <button onClick={() => save({ googleMapsKey: '' }, 'Map key removed. The free map is in use.')}>Remove the key</button>}
+          {settings?.googleMapsKeySaved && <button onClick={() => save({ googleMapsKey: '' }, 'Map key removed. Alternative map preferred.')}>Remove the key</button>}
         </div>
       </section>
     </div>
@@ -324,23 +314,3 @@ function Messages() {
   );
 }
 
-function Audit() {
-  const [audit, setAudit] = useState<AuditRow[]>([]);
-  const [error, setError] = useState('');
-  useEffect(() => { api<AuditRow[]>('/audit').then(setAudit).catch((e) => setError(e.message)); }, []);
-  return (
-    <>
-      <div className="row spread gap"><p className="muted" style={{ margin: 0 }}>The latest 200 actions. A donor's mobile number is shortened to its last four digits.</p>
-        <button onClick={() => exportCsv('audit-trail.csv', ['When', 'Who', 'Action', 'Detail'], audit.map((a) => [a.at, a.username, a.action, a.detail]))}><IconDownload size={18} /> Save as CSV</button></div>
-      {error && <div className="error" role="alert">{error}</div>}
-      <ol className="audit" style={{ marginTop: '1rem' }}>
-        {audit.map((a) => (
-          <li key={a.id}>
-            <time>{a.at}</time>
-            <span><b>{a.username}</b> {ACTION_TEXT[a.action] ?? a.action.toLowerCase().replace(/_/g, ' ')}{a.detail ? <em> · {a.detail}</em> : null}</span>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
-}

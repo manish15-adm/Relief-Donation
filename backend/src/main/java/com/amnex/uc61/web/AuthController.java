@@ -36,12 +36,13 @@ public class AuthController {
 
     public AuthController(AuthService authService, NotificationService notifications, SettingsService settings,
                           @Value("${app.demo-password:}") String demoPassword,
-                          @Value("${app.show-demo-password:false}") boolean showDemoPassword) {
+                          @Value("${app.show-demo-password:false}") boolean showDemoPassword,
+                          @Value("${RELIEFMATCH_CI_RESET:false}") boolean isolatedCi) {
         this.authService = authService;
         this.notifications = notifications;
         this.settings = settings;
         this.demoPassword = demoPassword;
-        this.demoMode = showDemoPassword && demoPassword != null && !demoPassword.isBlank();
+        this.demoMode = isolatedCi && showDemoPassword && demoPassword != null && !demoPassword.isBlank();
     }
 
     /**
@@ -63,13 +64,13 @@ public class AuthController {
 
     @PostMapping("/login")
     public LoginResult login(@RequestBody LoginRequest req) {
-        return authService.login(req.username(), req.password());
+        return authService.login(req.username(), req.password(), req.expectedRole());
     }
 
     /** Donor sign-in with a mobile number: creates the account the first time. */
     @PostMapping("/donor")
     public LoginResult donor(@RequestBody DonorRequest req) {
-        return authService.donorSignIn(req.phone(), req.name(), req.birthYear());
+        return authService.donorSignIn(req.phone(), req.name(), req.password() != null ? req.password() : req.birthYear(), req.mode());
     }
 
     /** A volunteer asks for an account. It works only after an administrator approves it. */

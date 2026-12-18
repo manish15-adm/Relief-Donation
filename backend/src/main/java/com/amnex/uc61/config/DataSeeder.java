@@ -2,6 +2,8 @@ package com.amnex.uc61.config;
 
 import com.amnex.uc61.security.PasswordHasher;
 import com.amnex.uc61.service.DemoDataService;
+import com.amnex.uc61.service.TransportService;
+import com.amnex.uc61.service.AuditService;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import javax.sql.DataSource;
@@ -28,23 +30,28 @@ public class DataSeeder implements CommandLineRunner {
     private final DataSource dataSource;
     private final JdbcClient jdbc;
     private final DemoDataService demoData;
+    private final TransportService transport;
+    private final AuditService audit;
     private final String demoPassword;
     private final boolean demoMode;
 
-    public DataSeeder(DataSource dataSource, JdbcClient jdbc, DemoDataService demoData,
+    public DataSeeder(DataSource dataSource, JdbcClient jdbc, DemoDataService demoData, TransportService transport, AuditService audit,
                       @Value("${app.demo-password:}") String demoPassword,
-                      @Value("${app.show-demo-password:false}") boolean demoMode) {
+                      @Value("${app.show-demo-password:false}") boolean demoMode,
+                      @Value("${RELIEFMATCH_CI_RESET:false}") boolean isolatedCi) {
         this.dataSource = dataSource;
         this.jdbc = jdbc;
         this.demoData = demoData;
+        this.transport = transport;
+        this.audit=audit;
         this.demoPassword = demoPassword;
-        this.demoMode = demoMode;
+        this.demoMode = demoMode && isolatedCi;
     }
 
     @Override
     public void run(String... args) {
         ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
-                new ClassPathResource("schema.sql"), new ClassPathResource("data.sql"));
+                new ClassPathResource("schema.sql"), new ClassPathResource("tracking-v08.sql"), new ClassPathResource("data.sql"));
         populator.setSqlScriptEncoding(StandardCharsets.UTF_8.name());
         populator.execute(dataSource);
 
@@ -79,6 +86,9 @@ public class DataSeeder implements CommandLineRunner {
         if (needs == 0) {
             demoData.loadSampleNeeds();
         }
+        transport.recoverUnstaffedRequests();
+        audit.backfillReceipts();
+        jdbc.sql("UPDATE relief_load_test SET status='INTERRUPTED',finished_at=now(),failure_detail='Backend restarted' WHERE status='RUNNING'").update();
         log.info("UC61 backend ready. Demo mode: {}", demoMode);
     }
 
@@ -104,7 +114,8 @@ public class DataSeeder implements CommandLineRunner {
             // Shared demo accounts always follow the DEMO_PASSWORD setting.
             jdbc.sql("UPDATE app_user SET password_hash = ?, password_changed = FALSE WHERE username = ?")
                     .param(PasswordHasher.hash(password)).param(username).update();
-        } else {
+        } else if (demoPassword != null && !demoPassword.isBlank()) {
+            // Only an explicitly configured bootstrap password can update unchanged starting accounts.
             jdbc.sql("UPDATE app_user SET password_hash = ? WHERE username = ? AND NOT password_changed")
                     .param(PasswordHasher.hash(password)).param(username).update();
         }

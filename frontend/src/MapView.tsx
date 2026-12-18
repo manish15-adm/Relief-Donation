@@ -54,7 +54,7 @@ export default function MapView(props: Props) {
     getConfig().then((cfg) => {
       if (!alive) return;
       setKey(cfg.googleMapsKey || '');
-      setMode(cfg.googleMapsKey ? 'google' : 'tiles');
+      setMode(cfg.googleMapsKey && cfg.googleMapsKey!==failedGoogleKey ? 'google' : 'tiles');
     });
     return () => { alive = false; };
   }, []);
@@ -71,10 +71,12 @@ export default function MapView(props: Props) {
   const shared = { ...props, fit };
   const frame = (
       <div className={`mapwrap${full ? ' full' : ''}`} style={full ? undefined : { height }}>
-        {mode === 'google' && <GoogleMap {...shared} apiKey={key} onFail={() => setMode('tiles')} />}
+        {mode === 'google' && <GoogleMap {...shared} apiKey={key} onFail={() => {failedGoogleKey=key;setMode('tiles')}} />}
         {mode === 'tiles' && <TileMap {...shared} onFail={() => setMode('sketch')} />}
         {mode === 'sketch' && <SketchMap {...shared} />}
         <div className="map-tools">
+          {mode!=='sketch'&&<button type="button" className="map-offline" title="Switch to offline map" aria-label="Switch to offline map" onClick={()=>setMode('sketch')}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg></button>}
+          {mode==='sketch'&&!PREVIEW&&<button type="button" title="Try online map" aria-label="Try online map" onClick={()=>setMode(key&&key!==failedGoogleKey?'google':'tiles')}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg></button>}
           <button type="button" title="Show everything on the map" aria-label="Show everything on the map" onClick={() => setFit((n) => n + 1)}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
           </button>
@@ -96,7 +98,7 @@ export default function MapView(props: Props) {
         <p className="map-note">
           {PREVIEW
             ? 'Preview: a simple offline map, still zoomable. On the live site this becomes a full street map.'
-            : 'A simple offline map is shown because the street map could not be loaded. Zoom and drag work as usual.'}
+            : 'Offline map · Camp markers remain available; boundaries and roads are approximate.'}
         </p>
       )}
     </>
@@ -116,18 +118,20 @@ function ZoneKey({ zones }: { zones: Zone[] }) {
 // ---------------------------------------------------------------- Google Maps (needs a key)
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let googleLoader: Promise<void> | null = null;
+let failedGoogleKey = '';
 function loadGoogle(key: string): Promise<void> {
   if (googleLoader) return googleLoader;
   googleLoader = new Promise<void>((resolve, reject) => {
     const w = window as any;
     if (w.google?.maps?.Map) { resolve(); return; }
-    w.__uc61MapsReady = () => resolve();
+    const timer=window.setTimeout(()=>{failedGoogleKey=key;reject(new Error("Google map timed out"));window.dispatchEvent(new Event("uc61-google-failed"))},8000);
+    w.__uc61MapsReady = () => {window.clearTimeout(timer);resolve()};
     // Google calls this when it does not accept the key: every map then switches to the free map.
-    w.gm_authFailure = () => window.dispatchEvent(new Event('uc61-google-failed'));
+    w.gm_authFailure = () => {window.clearTimeout(timer);failedGoogleKey=key;reject(new Error('Google map unavailable'));window.dispatchEvent(new Event('uc61-google-failed'))};
     const script = document.createElement('script');
     script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&region=IN&language=en&callback=__uc61MapsReady`; // region IN: borders and names as shown in India
     script.async = true;
-    script.onerror = () => { googleLoader = null; reject(new Error('Google Maps could not be loaded')); };
+    script.onerror = () => { window.clearTimeout(timer);failedGoogleKey=key;googleLoader = null; reject(new Error('Google Maps could not be loaded')); };
     document.head.appendChild(script);
   });
   return googleLoader;
@@ -292,9 +296,10 @@ function TileMap({ points, routes = [], focusId, onSelect, pick, onPick, donor, 
     ro.observe(el.current);
     getConfig().then((cfg) => {
       if (cancelled) return;
-      let loaded = 0;
+      let loaded = 0;let failed=0;
       const tiles = L.tileLayer(cfg.mapTileUrl, { attribution: cfg.mapAttribution, maxZoom: 18 });
       tiles.on('tileload', () => { loaded++; });
+      tiles.on('tileerror',()=>{failed++;if(failed>=4&&loaded===0&&!cancelled)cb.current.onFail()});
       tiles.addTo(m);
       timer = window.setTimeout(() => { if (loaded === 0) cb.current.onFail(); }, 7000);
     });

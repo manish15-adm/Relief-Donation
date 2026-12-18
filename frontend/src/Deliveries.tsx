@@ -1,3 +1,4 @@
+import { TrackingPanel } from './Tracking';
 import { useEffect, useState } from 'react';
 import { api, PREVIEW, type Delivery, type Partner, type User } from './api';
 import { CountUp, reducedMotion } from './anim';
@@ -74,7 +75,7 @@ export default function Deliveries({ user }: { user: User }) {
   });
 
   return (
-    <Page title="Deliveries" sub="Donors arrive in these time slots. Mark each delivery when the goods are received; the donor then gets a thank-you."
+    <Page visualTab={status} title="Deliveries" sub="Donors arrive in these time slots. Mark each delivery when the goods are received; the donor then gets a thank-you."
       aside={<div className="band-stat"><b><CountUp value={rows.length} /></b><span>{status === 'SCHEDULED' ? 'expected' : status === 'DELIVERED' ? 'received' : 'cancelled'}</span></div>}>
       <div className="row spread gap">
         <div className="tabs-inline" role="tablist">
@@ -104,7 +105,7 @@ export default function Deliveries({ user }: { user: User }) {
                   {status === 'SCHEDULED' && lead && r.deliveryMode === 'PICKUP' && r.pickupStatus !== 'PICKED_UP' && (
                     <select aria-label="Transport partner" value="" onChange={(e) => assign(r.id, e.target.value)} style={{ width: 'auto', margin: 0 }}>
                       <option value="">{r.partnerName ? 'Change partner' : 'Assign partner'}</option>
-                      {partners.filter((p) => p.active && p.id !== r.partnerId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {partners.filter((p) => p.active && p.hasActiveUser !== false && p.id !== r.partnerId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
                   )}
                   {status === 'SCHEDULED' && (leaving === r.id
@@ -117,6 +118,7 @@ export default function Deliveries({ user }: { user: User }) {
                     ))}
                   {status !== 'SCHEDULED' && <span className={`status ${status === 'DELIVERED' ? 'matched' : 'cancelled'}`}>{status === 'DELIVERED' ? 'Received' : 'Cancelled'}</span>}
                 </div>
+                {status !== 'CANCELLED' && <TrackingPanel id={r.id} onChanged={load} />}
               </div>
             ))}
           </div>

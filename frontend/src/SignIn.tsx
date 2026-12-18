@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { api, type DemoInfo, type User } from './api';
+import { api, type DemoInfo, type User, type Role } from './api';
 import { t } from './i18n';
-import { IconCheck, IconInfo } from './Icons';
+import { IconCheck, IconInfo, IconUsers, IconShield, IconTruck, IconCog, IconArrow } from './Icons';
 import { useWhere, WhereBox } from './location';
 import { Link } from './router';
+import { ModuleVisual } from './ModuleVisual';
+import donorImage from './module-images/handover.webp';
+import staffImage from './module-images/team.webp';
 
 export type SignedIn = { token: string; user: User; created: boolean | null };
 
@@ -16,99 +19,101 @@ const DEMO_ROLES: Record<string, [string, string]> = {
   admin: ['Administrator', 'Users, settings and the audit trail'],
 };
 
-/** Donors do not fill a sign-up form: mobile number, name and year of birth are enough. */
-export function DonorSignIn({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: SignedIn) => void }) {
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
-  const [year, setYear] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+const STAFF_ENTRIES = [
+  {path:'volunteer-login', role:'VOLUNTEER', label:'s.volunteerLogin', icon:IconUsers},
+  {path:'coordinator-login', role:'COORDINATOR', label:'s.coordinatorLogin', icon:IconShield},
+  {path:'transport-login', role:'TRANSPORT', label:'s.transportLogin', icon:IconTruck},
+  {path:'admin-login', role:'ADMIN', label:'s.adminLogin', icon:IconCog},
+] as const;
+export const isStaffLogin = (route:string) => STAFF_ENTRIES.some(entry=>entry.path===route);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      onDone(await api<SignedIn>('/auth/donor', { method: 'POST', body: { phone, name, birthYear: year } }));
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (demo && !demo.phoneSignIn) return <p className="notice"><IconInfo size={18} /> Sign-in with a mobile number is switched off. Please use a password.</p>;
-  return (
-    <form onSubmit={submit} noValidate>
-      <label>{t('s.phone')}
-        <input id="donor-phone" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" maxLength={16} required />
-      </label>
-      <div className="form-row">
-        <label>{t('s.name')}<span className="hint">{t('s.nameHint')}</span>
-          <input id="donor-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
-        </label>
-        <label>{t('s.year')}<span className="hint">{t('s.yearHint')}</span>
-          <input id="donor-year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="1990" maxLength={4} required />
-        </label>
-      </div>
-      {demo?.showPassword && <p className="muted small">{t('s.demoNumber')}</p>}
-      {error && <div className="error" role="alert">{error}</div>}
-      <button className="primary big" id="donor-go" disabled={busy || phone.replace(/\D/g, '').length < 10 || year.length !== 4}>{busy ? t('c.loading') : t('c.continue')}</button>
-    </form>
-  );
+/** Staff access remains separate from the default donor form. */
+export function StaffAccessLinks(){
+  return <nav className="staff-access" aria-label={t('s.staffAccess')}>
+    <h3>{t('s.staffAccess')}</h3>
+    <div className="staff-access-grid">{STAFF_ENTRIES.map(({path,label,icon:Icon})=>
+      <Link key={path} to={path} className="staff-access-link"><Icon size={18}/><span>{t(label)}</span><IconArrow size={14}/></Link>
+    )}</div>
+  </nav>;
 }
 
-export function SignInPage({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: SignedIn) => void }) {
+/** Existing mobile accounts use the same password. Donor usernames work in this one form too. */
+export function DonorSignIn({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: SignedIn) => void }) {
+  const [mode,setMode]=useState<'login'|'register'>('login');
+  const [phone,setPhone]=useState(''),[name,setName]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState('');
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const phoneEnabled=demo?.phoneSignIn!==false;
+  const register=mode==='register'&&phoneEnabled;
+  const phoneLike=/^[+0-9 ()-]+$/.test(phone.trim());
+  const validPhone=phoneLike&&phone.replace(/\D/g,'').length>=10;
+  const validName=/^[a-z][a-z0-9._-]{2,59}$/i.test(phone.trim());
+  const valid=(register?validPhone&&name.trim().length>=2&&password.length>=8&&password===confirm:(validPhone||validName)&&password.length>0);
+  const submit=async(e:React.FormEvent)=>{
+    e.preventDefault();if(!valid||busy)return;setBusy(true);setError('');
+    try{
+      const result=register||(phoneEnabled&&validPhone)
+        ? await api<SignedIn>('/auth/donor',{method:'POST',body:{phone,name,password,mode:register?'register':'login'}})
+        : await api<SignedIn>('/auth/login',{method:'POST',body:{username:phone.trim(),password,expectedRole:'DONOR'}});
+      onDone(result);
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  };
+  const select=(m:'login'|'register')=>{setMode(m);setError('');setPassword('');setConfirm('');if(m==='register'&&!phoneLike)setPhone('')};
+  return <form className="donor-login-form" onSubmit={submit} noValidate>
+    {phoneEnabled&&<div className="donor-mode" role="group" aria-label={t('s.donor')}>
+      <button type="button" disabled={busy} aria-pressed={!register} onClick={()=>select('login')}>{t('s.login')}</button>
+      <button type="button" disabled={busy} aria-pressed={register} onClick={()=>select('register')}>{t('s.createAccount')}</button>
+    </div>}
+    <label>{register?t('s.phone'):t('s.donorIdentity')}<input id="donor-phone" name="donor-identity" inputMode={register?'tel':undefined} autoComplete={register?'section-donor tel-national':'section-donor username'} value={phone} onChange={e=>setPhone(e.target.value)} placeholder={register?t('s.mobilePlaceholder'):t('s.donorIdentity')} maxLength={register?18:60} required/></label>
+    {register&&<label>{t('r.fullName')}<input id="donor-name" value={name} autoComplete="section-donor name" onChange={e=>setName(e.target.value)} maxLength={60} required/></label>}
+    <label>{t('s.password')}<input id="donor-password" name="donor-password" type="password" value={password} autoComplete={register?'section-donor new-password':'section-donor current-password'} onChange={e=>setPassword(e.target.value)} maxLength={100} required/></label>
+    {register&&<><label>{t('s.confirmPassword')}<input id="donor-confirm" type="password" autoComplete="section-donor new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} maxLength={100} required/></label><p className="hint">{t('s.passwordHint')}</p>{confirm&&password!==confirm&&<p className="error">{t('s.mismatch')}</p>}</>}
+    {error&&<div className="error" role="alert">{error}</div>}
+    <button className="primary big" id="donor-go" disabled={busy||!valid}>{busy?t('c.loading'):register?t('s.createDonor'):t('s.donorSubmit')}</button>
+  </form>;
+}
+
+export function SignInPage({ demo, onDone, route }: { demo: DemoInfo | null; onDone: (r: SignedIn) => void; route:string }) {
+  const entry=STAFF_ENTRIES.find(item=>item.path===route);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
-  const login = async (u: string, p: string) => {
-    setBusy(u);
-    setError('');
+  const login = async (u: string, p: string, expectedRole?:Role) => {
+    if(busy)return;
+    setBusy(u);setError('');
     try {
-      onDone(await api<SignedIn>('/auth/login', { method: 'POST', body: { username: u, password: p } }));
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy('');
-    }
+      onDone(await api<SignedIn>('/auth/login', { method: 'POST', body: { username: u, password: p, expectedRole } }));
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(''); }
   };
 
   return (
-    <div className="wrap section civic-login">
-      <h1>{t('s.title')}</h1>
-      <div className="signin-grid" style={{ marginTop: '1.4rem' }}>
-        <section className="card" aria-labelledby="donor-h">
-          <h2 id="donor-h">{t('s.donor')}</h2>
-          <p className="muted">{t('s.donorText')}</p>
+    <div className="wrap section civic-login login-single">
+      <div className="login-layout card">
+        {!entry?<section className="login-form" aria-labelledby="donor-h">
+          <h1 id="donor-h">{t('s.donor')}</h1>
+          <p className="muted login-lead">{t('s.donorText')}</p>
           <DonorSignIn demo={demo} onDone={onDone} />
-        </section>
-        <section className="card" aria-labelledby="staff-h">
-          <h2 id="staff-h">{t('s.staff')}</h2>
-          <p className="muted">{t('s.staffText')}</p>
-          <form onSubmit={(e) => { e.preventDefault(); login(username, password); }}>
-            <label>{t('s.username')}<input id="login-user" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={60} required /></label>
-            <label>{t('s.password')}<input id="login-pass" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200} required /></label>
-            {error && <div className="error" role="alert">{error}</div>}
-            <button className="primary big" disabled={!!busy || !username || !password}>{busy && busy === username ? t('c.loading') : t('c.signIn')}</button>
+          <StaffAccessLinks/>
+        </section>:<section className="login-form" aria-labelledby="staff-h">
+          <Link to="sign-in" className="back-donor">← {t('s.backDonor')}</Link>
+          <h1 id="staff-h">{t(entry.label)}</h1>
+          <form onSubmit={e=>{e.preventDefault();if(username.trim()&&password)void login(username.trim(),password,entry.role)}}>
+            <label>{t('s.username')}<input id="login-user" name={entry.path+'-username'} autoComplete={'section-'+entry.path+' username'} value={username} onChange={e=>setUsername(e.target.value)} maxLength={60} required /></label>
+            <label>{t('s.password')}<input id="login-pass" name={entry.path+'-password'} type="password" autoComplete={'section-'+entry.path+' current-password'} value={password} onChange={e=>setPassword(e.target.value)} maxLength={200} required /></label>
+            {error&&<div className="error" role="alert">{error}</div>}
+            <button className="primary big" disabled={!!busy||!username.trim()||!password}>{busy?t('c.loading'):t('c.signIn')}</button>
           </form>
-          {(!demo || demo.volunteerSignup) && <p style={{ marginTop: '1rem' }}><Link to="register">{t('s.register')}</Link></p>}
-        </section>
+          {entry.role!=='ADMIN'&&(!demo||demo.volunteerSignup)&&<p className="staff-register"><Link to={'register-'+entry.role.toLowerCase()}>{t('s.requestAccount')}</Link></p>}
+          <StaffAccessLinks/>
+        </section>}
+        <aside className="login-visual" aria-hidden="true"><div className="login-image"><img src={entry?staffImage:donorImage} alt=""/></div></aside>
       </div>
-          {demo?.showPassword && (
-            <section className="login-deck card">
-              <h2>{t('s.demo')}</h2>
-              <p className="muted small">{t('s.demoText')}</p>
-              <div className="role-grid">
-                {demo.users.map((u) => (
-                  <button key={u} className="role-chip" data-role={u} disabled={!!busy} onClick={() => login(u, demo.password)}>
-                    <b>{DEMO_ROLES[u]?.[0] ?? u}</b><span>{DEMO_ROLES[u]?.[1] ?? ''}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+      {demo?.showPassword&&<section className="login-deck card">
+        <h2>{t('s.demo')}</h2><p className="muted small">{t('s.demoText')}</p>
+        <div className="role-grid">{demo.users.map(u=><button key={u} className="role-chip" data-role={u} disabled={!!busy} onClick={()=>login(u,demo.password)}><b>{DEMO_ROLES[u]?.[0]??u}</b><span>{DEMO_ROLES[u]?.[1]??''}</span></button>)}</div>
+      </section>}
     </div>
   );
 }
@@ -117,8 +122,8 @@ export function SignInPage({ demo, onDone }: { demo: DemoInfo | null; onDone: (r
  * A volunteer, a transport partner or a relief coordinator asks for an account. An administrator approves it
  * before it can be used. Donors do not register: they sign in with their mobile number.
  */
-export function RegisterPage({ demo }: { demo: DemoInfo | null }) {
-  const [f, setF] = useState({ role: 'VOLUNTEER', partnerId: '', displayName: '', organisation: '', phone: '', username: '', password: '' });
+export function RegisterPage({ demo, initialRole='VOLUNTEER' }: { demo: DemoInfo | null; initialRole?:string }) {
+  const [f, setF] = useState({ role: initialRole, partnerId: '', displayName: '', organisation: '', phone: '', username: '', password: '' });
   const { where, status, choose, useLive } = useWhere(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -151,12 +156,13 @@ export function RegisterPage({ demo }: { demo: DemoInfo | null }) {
     <div className="wrap section">
       <div className="card" style={{ maxWidth: 640 }}>
         <h1 style={{ fontSize: '1.7rem' }}>{t('r.title')}</h1>
+        <ModuleVisual scene="register" tab={f.role} variant="card" />
         <p className="muted">{t('r.text')}</p>
         {demo && !demo.volunteerSignup && <p className="notice"><IconInfo size={18} /> Registration is switched off at the moment.</p>}
         {done ? (
           <>
             <div className="success" role="status"><IconCheck size={18} /> {done}</div>
-            <Link to="sign-in">{t('c.signIn')}</Link>
+            <Link to={STAFF_ENTRIES.find(entry=>entry.role===f.role)?.path??'sign-in'}>{t('c.signIn')}</Link>
           </>
         ) : (
           <form onSubmit={submit}>
@@ -191,7 +197,7 @@ export function RegisterPage({ demo }: { demo: DemoInfo | null }) {
             {demo?.showPassword && <p className="muted small">{t('s.demoNumber')}</p>}
             {error && <div className="error" role="alert">{error}</div>}
             <button className="primary big" id="reg-go" disabled={busy || f.password.length < 8 || f.username.length < 3 || !where || (f.role === 'TRANSPORT' && !f.partnerId)}>{busy ? t('c.loading') : t('r.send')}</button>
-            <p style={{ marginTop: '1rem' }}><Link to="sign-in">{t('r.haveAccount')}</Link></p>
+            <p style={{ marginTop: '1rem' }}><Link to={STAFF_ENTRIES.find(entry=>entry.role===f.role)?.path??'sign-in'}>{t('r.haveAccount')}</Link></p>
           </form>
         )}
       </div>
