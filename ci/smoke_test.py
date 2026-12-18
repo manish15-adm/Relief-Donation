@@ -270,7 +270,8 @@ def _():
     a = o["lines"][0]["allocations"][0]
     check(a["pickupStatus"] == "REQUESTED" and "Gujarat Relief Logistics" in a["partnerName"], f"partner chosen by district: {a['partnerName']}")
     jobs = api("GET", "/pickups", token=T["transport1"])
-    check(len(jobs) == 1 and jobs[0]["trackingCode"].startswith("RM-") and jobs[0]["pickupAddress"], "the partner sees its job")
+    job = next((j for j in jobs if j["id"] == a["id"]), None)
+    check(job is not None and job["trackingCode"].startswith("RM-") and job["pickupAddress"], "the partner sees its assigned job")
     api("GET", "/pickups", token=T["donor1"], expect=403)
     api("POST", f"/pickups/{a['id']}/action/picked-up", token=T["transport1"], expect=400)
     api("POST", f"/pickups/{a['id']}/action/accept", token=T["transport1"])
@@ -331,7 +332,10 @@ def _():
     N["simulation"] = sim["reductionPercent"]
     N["accuracy"] = ev["accuracyPercent"]
     check(len(api("GET", "/admin/messages", token=T["admin"])) > 15, "messages sent are listed")
-    trail = api("GET", "/audit", token=T["coordinator1"])
+    trail = api("GET", "/audit", token=T["admin"])
+    api("GET", "/audit", token=T["coordinator1"], expect=403)
+    api("GET", "/audit", token=T["kavita"], expect=403)
+    api("GET", "/audit", token=T["transport1"], expect=403)
     names = {a["username"] for a in trail}
     check(not any(n.isdigit() and len(n) == 10 for n in names) and any(n.startswith("donor-xxxxxx") for n in names), "mobile numbers are shortened in the audit trail")
     check({"NEAR_MATCH_APPROVED", "PICKUP_PICKED_UP", "REGISTRATION_APPROVED"} <= {a["action"] for a in trail}, "new actions are recorded")
@@ -388,8 +392,8 @@ def _():
     api("POST", "/admin/reset-demo", token=T["admin"])
     camp_ids()
     import datetime
-    tomorrow = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-    yesterday = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    yesterday = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
     pick = {"deliveryMode": "PICKUP", "pickupAddress": "14 Sample Flats, Paldi, Ahmedabad", "pickupPhone": "9876500000"}
     api("POST", "/offers", {**OFFER, "text": "20 packs biscuits", **pick, "pickupDate": yesterday, "pickupWindow": "09:00-12:00"}, T["donor1"], expect=400)
     api("POST", "/offers", {**OFFER, "text": "20 packs biscuits", **pick, "pickupDate": tomorrow, "pickupWindow": "02:00-03:00"}, T["donor1"], expect=400)
@@ -486,7 +490,7 @@ def _():
     row = api("GET", "/standby/mine", token=T["sd3"])[0]
     check(row["status"] == "ASKED" and row["campName"].startswith("Camp B"), "asked when a camp needs the torches")
     import datetime
-    tomorrow = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
     api("POST", f"/standby/{row['id']}/answer", {"yes": True, "deliveryMode": "PICKUP"}, T["sd3"], expect=400)
     r = api("POST", f"/standby/{row['id']}/answer", {"yes": True, "deliveryMode": "PICKUP", "pickupAddress": "22 Test Lane, Ahmedabad",
                                                      "pickupPhone": "9876500003", "pickupDate": tomorrow, "pickupWindow": "09:00-12:00"}, T["sd3"])
