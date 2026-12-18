@@ -1,0 +1,30 @@
+name: Build ReliefMatch AI Demo
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-ai-demo.yml'
+
+jobs:
+  build-ai:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build AI service
+        run: |
+          docker build -t relief-donation-ai-service:latest ./ai-service
+
+      - name: Export Docker image
+        run: |
+          docker save relief-donation-ai-service:latest | gzip > ai-service.tar.gz
+
+      - name: Upload AI image
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliefmatch-ai-image
+          path: ai-service.tar.gz
+          retention-days: 7
+          compression-level: 0
