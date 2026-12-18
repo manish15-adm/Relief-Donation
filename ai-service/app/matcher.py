@@ -62,7 +62,9 @@ def match(lines, needs, donor_lat, donor_lon, corporate=False, workers=2):
     objective = []
     for key, var in x.items():
         n = need_by_id[key[1]]
-        value_per_unit = PRIORITY_WEIGHT.get(n["priority"], 1) * 10000 - min(int(n["distanceKm"] * 10), 9999)
+        advanced = n.get("rankBonus") is not None
+        bonus = max(0, min(2000, int(n.get("rankBonus") or 0)))
+        value_per_unit = PRIORITY_WEIGHT.get(n["priority"], 1) * (100000 if advanced else 10000) - min(int(n["distanceKm"] * 10), 9999) + bonus
         objective.append(value_per_unit * var)
         objective.append(-(500 if corporate else 5000) * used[key])
     model.Maximize(sum(objective))
@@ -84,4 +86,4 @@ def match(lines, needs, donor_lat, donor_lon, corporate=False, workers=2):
     unmatched = [{"lineIndex": l["index"], "quantity": l["quantity"] - given.get(l["index"], 0)}
                  for l in lines if l["quantity"] - given.get(l["index"], 0) > 0]
     allocations.sort(key=lambda a: (a["lineIndex"], a["distanceKm"]))
-    return {"allocations": allocations, "unmatched": unmatched}
+    return {"allocations": allocations, "unmatched": unmatched, "matchingVersion": "v0.8"}

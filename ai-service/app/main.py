@@ -67,6 +67,7 @@ class Need(BaseModel):
     lat: float
     lon: float
     distanceKm: Optional[float] = None
+    rankBonus: Optional[int] = None
 
 
 class MatchIn(BaseModel):

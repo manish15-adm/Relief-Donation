@@ -21,7 +21,7 @@ jobs:
         run: docker compose -f docker-compose.prod.yml build
 
       - name: Start the system
-        run: docker compose -f docker-compose.prod.yml up -d
+        run: docker compose -f docker-compose.prod.yml -f ci/docker-compose.test-only.yml up -d
 
       - name: Wait until the system is healthy (up to 6 minutes)
         run: |

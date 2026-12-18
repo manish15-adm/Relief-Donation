@@ -1,0 +1,5 @@
+# Disposable GitHub Actions test stack ONLY. Never use with personal or production data.
+services:
+  backend:
+    environment:
+      RELIEFMATCH_CI_RESET: "true"

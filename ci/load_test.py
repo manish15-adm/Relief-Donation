@@ -51,7 +51,7 @@ def person(i):
         start.wait(timeout=60)
     except threading.BrokenBarrierError:
         pass
-    steps = [("sign in", "POST", "/auth/donor", {"phone": f"96{RUN}{i:03d}"[:10], "name": f"Load Donor {i}", "birthYear": "1985"}),
+    steps = [("sign in", "POST", "/auth/donor", {"phone": f"96{RUN}{i:03d}"[:10], "name": f"Load Donor {i}", "mode": "register", "password": "TestDonor1985!"}),
              ("needs nearby", "GET", f"/needs/open?lat={lat}&lon={lon}", None),
              ("offer", "POST", "/offers", {"channel": "TEXT", "text": OFFERS[i % len(OFFERS)], "lat": lat, "lon": lon, "areaName": area, "corporate": False}),
              ("live board", "GET", "/board", None), ("messages", "GET", "/auth/inbox", None)]
