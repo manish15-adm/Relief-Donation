@@ -89,11 +89,17 @@ with sync_playwright() as p:
     f = rect(RING)
     check("'show everything' brings every zone back into view", f and abs(f["w"] - base["w"]) < base["w"] * 0.35 + 6, (base, f))
 
-    # dragging
+    # dragging: refresh map position
+    pg.locator(".mapwrap").scroll_into_view_if_needed()
+    pg.wait_for_timeout(300)
+    box = pg.locator(".mapwrap").bounding_box()
     cx, cy = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
-    before = rect(RING)
+    def map_ring():
+        r, m = rect(RING), rect(".mapwrap")
+        return {**r, "x": r["x"] - m["x"], "y": r["y"] - m["y"]} if r and m else None
+    before = map_ring()
     pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx + 40, cy + 20, steps=4); pg.mouse.move(cx + 90, cy + 45, steps=6); pg.mouse.up(); pg.wait_for_timeout(500)
-    after = rect(RING)
+    after = map_ring()
     check("dragging moves the map", after and before and 60 < after["x"] - before["x"] < 120 and 25 < after["y"] - before["y"] < 65, (before, after))
     pg.click(".map-tools button[aria-label='Show everything on the map']"); pg.wait_for_timeout(900)
 
@@ -103,6 +109,9 @@ with sync_playwright() as p:
     untouched = rect(RING)
     check("the wheel leaves the map alone until it is clicked (the page can scroll)", untouched and abs(untouched["w"] - start["w"]) < 2, (start, untouched))
     # a spot near the zone that is plain map (not a camp or a zone, which would be chosen by the click)
+    pg.locator(".mapwrap").scroll_into_view_if_needed()
+    pg.wait_for_timeout(300)
+    start = rect(RING)
     mx, my = start["x"] + start["w"] / 2, start["y"] + start["h"] / 2
     plain = "([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && !e.closest('.leaflet-interactive, .leaflet-marker-icon, .leaflet-control, .zone, .camp-dot, button, .zone-key') && !!e.closest('.mapwrap'); }"
     ax, ay = next(((mx + dx, my + dy) for dx, dy in [(-50, -50), (50, -50), (-50, 50), (50, 50), (0, -70), (-70, 0), (70, 0), (0, 70)] if pg.evaluate(plain, [mx + dx, my + dy])), (mx - 50, my - 50))
