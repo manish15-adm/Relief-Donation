@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 WORKDIR /srv
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --timeout 120 --retries 8 --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY tests ./tests
 # Run the automated tests during the build: a failing test stops the deploy.

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, PREVIEW, type DemoInfo, type Inbox, type Note, type Role, type User } from './api';
 import { LANGUAGES, t } from './i18n';
 import {
-  IconAlert, IconBell, IconBoard, IconBox, IconCheck, IconCog, IconGift, IconInfo, IconList, IconLogout, IconPlay, IconPlus,
+  IconAlert, IconBell, IconBoard, IconBox, IconCheck, IconCog, IconGift, IconHeart, IconInfo, IconList, IconLogout, IconPlay, IconPlus,
   IconShield, IconTruck, IconUser, IconUsers, IconX, Logo,
 } from './Icons';
 import { getPrefs, setPrefs, type Lang } from './prefs';
@@ -12,7 +12,9 @@ import type { StrKey } from './strings';
 
 type NavItem = { route: string; label: StrKey; icon: React.ReactNode; roles: Role[]; count?: 'verify' | 'pickups' | 'users' | 'standby' };
 const NAV: NavItem[] = [
+  { route: 'donor-dashboard', label: 'n.dashboard', icon: <IconHeart size={20} />, roles: ['DONOR', 'ADMIN'] },
   { route: 'board', label: 'n.board', icon: <IconBoard size={20} />, roles: ['DONOR', 'VOLUNTEER', 'COORDINATOR', 'ADMIN', 'TRANSPORT'] },
+  { route: 'command-centre', label: 'n.command', icon: <IconBoard size={20} />, roles: ['COORDINATOR', 'ADMIN'] },
   { route: 'donate', label: 'n.donate', icon: <IconGift size={20} />, roles: ['DONOR', 'ADMIN'] },
   { route: 'my-donations', label: 'n.mine', icon: <IconList size={20} />, roles: ['DONOR', 'ADMIN'], count: 'standby' },
   { route: 'post-need', label: 'n.post', icon: <IconPlus size={20} />, roles: ['VOLUNTEER', 'COORDINATOR', 'ADMIN'] },
@@ -24,7 +26,7 @@ const NAV: NavItem[] = [
   { route: 'users', label: 'n.users', icon: <IconUsers size={20} />, roles: ['ADMIN'], count: 'users' },
   { route: 'system', label: 'n.system', icon: <IconCog size={20} />, roles: ['COORDINATOR', 'ADMIN'] },
 ];
-export const HOME: Record<Role, string> = { DONOR: 'donate', VOLUNTEER: 'post-need', COORDINATOR: 'verify', ADMIN: 'board', TRANSPORT: 'pickups' };
+export const HOME: Record<Role, string> = { DONOR: 'donor-dashboard', VOLUNTEER: 'post-need', COORDINATOR: 'verify', ADMIN: 'board', TRANSPORT: 'pickups' };
 export const ROLE_NAMES: Record<Role, string> = {
   DONOR: 'Donor', VOLUNTEER: 'NGO volunteer', COORDINATOR: 'Relief coordinator', ADMIN: 'Administrator', TRANSPORT: 'Transport partner',
 };
@@ -163,7 +165,7 @@ export default function Shell({ user, route, demo, online, onLogout, onGuide, ch
         {PREVIEW && <div className="preview-banner">Preview: simulated backend, data resets when the page reloads</div>}
         {!online && <div className="offline" role="alert">{t('c.offline')}</div>}
         <main id="content" tabIndex={-1}>{children}</main>
-        <footer className="foot">ReliefMatch · SurakshaSetu 360 · {t('c.synthetic')} · <Link to="accessibility">{t('n.access')}</Link> · <Link to="privacy">{t('n.privacy')}</Link></footer>
+        <footer className="foot">ReliefMatch v0.8.6 · SurakshaSetu 360 · <Link to="privacy">Test data</Link> · <Link to="accessibility">{t('n.access')}</Link> · <Link to="privacy">{t('n.privacy')}</Link></footer>
       </div>
 
       {showUrgent && (

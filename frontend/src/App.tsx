@@ -3,18 +3,22 @@ import { api, getToken, resetConfig, setToken, type DemoInfo, type User } from '
 import Account, { ProfilePrompt } from './Account';
 import Admin from './Admin';
 import Board from './Board';
+import { OperationsPanel } from './Tracking';
+import { Page } from './Page';
 import Deliveries from './Deliveries';
 import { t } from './i18n';
 import { IconCheck, IconX } from './Icons';
 import { canLocate } from './location';
 import { PostNeed, VerifyNeeds } from './Needs';
 import { MakeOffer, MyOffers } from './Offers';
+import DonorDashboard from './DonorDashboard';
+import ExploreNeeds from './ExploreNeeds';
 import Pickups from './Pickups';
 import { applyPrefs, onPrefs } from './prefs';
 import { go, useRoute } from './router';
 import Shell, { allowedRoutes, HOME } from './Shell';
 import { StandbyStock } from './Standby';
-import { RegisterPage, SignInPage, type SignedIn } from './SignIn';
+import { RegisterPage, SignInPage, isStaffLogin, type SignedIn } from './SignIn';
 import { Accessibility, Help, Home, HowItWorks, Privacy, Results, SiteFrame } from './Site';
 import Users from './Users';
 import Zones from './Zones';
@@ -35,7 +39,7 @@ const STEPS: Step[] = [
   { title: 'Standby stock', text: 'Offer “25 mosquito nets”. No camp needs them now, so they go on the donor’s standby list. When a coordinator later verifies a need for nets, the donor is asked “can you still give them?” under My donations.', user: 'donor1', page: 'donate', cta: 'Open as donor', prefill: '25 mosquito nets' },
   { title: 'Approve a new location', text: 'A volunteer can add a camp anywhere in India. It waits under Verify, in the “New locations” tab, until a coordinator or an administrator approves or rejects it.', user: 'coordinator1', page: 'verify', cta: 'Open as coordinator' },
 ];
-const INFO_PAGES = ['how-it-works', 'results', 'help', 'accessibility', 'privacy'];
+const INFO_PAGES = ['how-it-works', 'results', 'help', 'accessibility', 'privacy', 'explore-needs'];
 
 export default function App() {
   const route = useRoute();
@@ -94,7 +98,7 @@ export default function App() {
     }
     setPrefill(text);
     setVisit((v) => v + 1);
-    go(goTo ?? HOME[res.user.role], true);
+    go(goTo ?? (res.user.role === 'DONOR' && (res.created === true || (demo?.showPassword && res.created === null)) ? 'donate' : HOME[res.user.role]), true);
   };
 
   const logout = async () => {
@@ -107,7 +111,8 @@ export default function App() {
   };
 
   const signInAs = async (username: string, goTo: string, text = '') => {
-    const res = await api<SignedIn>('/auth/login', { method: 'POST', body: { username, password: demo?.password ?? '' } });
+    if (!demo?.showPassword || !demo.password) throw new Error('Quick demonstration sign-in is disabled.');
+    const res = await api<SignedIn>('/auth/login', { method: 'POST', body: { username, password: demo.password } });
     enter(res, goTo, text);
     setPrompt(false);
   };
@@ -131,6 +136,7 @@ export default function App() {
   };
 
   const resetDemo = async () => {
+    if (!window.confirm('Reset synthetic demo data? All shared demo donations will be cleared. Registered accounts prevent resetting.')) return;
     setGuideError('');
     try {
       await signInAs('admin', 'board');
@@ -152,15 +158,15 @@ export default function App() {
 
   if (checking) return <div className="center muted" role="status">{t('c.loading')}</div>;
 
-  const info = route === 'how-it-works' ? <HowItWorks /> : route === 'results' ? <Results /> : route === 'help' ? <Help />
+  const info = route === 'explore-needs' ? <ExploreNeeds signedIn={!!user} canDonate={!!user&&['DONOR','ADMIN'].includes(user.role)} /> : route === 'how-it-works' ? <HowItWorks /> : route === 'results' ? <Results /> : route === 'help' ? <Help />
     : route === 'accessibility' ? <Accessibility /> : route === 'privacy' ? <Privacy /> : null;
 
   if (!user) {
     return (
       <SiteFrame route={route || 'home'}>
-        {info ?? (route === 'register' ? <RegisterPage demo={demo} />
+        {info ?? ((route === 'register' || ['register-volunteer','register-coordinator','register-transport'].includes(route)) ? <RegisterPage key={route} demo={demo} initialRole={route==='register'?'VOLUNTEER':route.slice(9).toUpperCase()} />
           : route === '' || route === 'home' ? <Home demo={demo} onDone={(r) => enter(r)} />
-            : <SignInPage demo={demo} onDone={(r) => enter(r, route !== 'sign-in' && route !== '' ? route : undefined)} />)}
+            : <SignInPage key={route} route={route} demo={demo} onDone={(r) => enter(r, route !== 'sign-in' && route !== '' && !isStaffLogin(route) ? route : undefined)} />)}
       </SiteFrame>
     );
   }
@@ -176,9 +182,11 @@ export default function App() {
         )}
         <div key={`${user.username}-${target}-${visit}`} data-page={target}>
           {info}
-          {target === 'board' && <Board />}
+          {target === 'board' && <Board user={user} />}
+          {target === 'command-centre' && <Page title="Relief command centre" sub="Live requirements, pickup capacity, and authorised vehicle locations."><OperationsPanel user={user} defaultOpen /></Page>}
           {target === 'donate' && <MakeOffer user={user} initialText={prefill} />}
           {target === 'my-donations' && <MyOffers user={user} />}
+          {target === 'donor-dashboard' && <DonorDashboard user={user} />}
           {target === 'post-need' && <PostNeed user={user} demo={!!demo?.showPassword} />}
           {target === 'verify' && <VerifyNeeds />}
           {target === 'deliveries' && <Deliveries user={user} />}
@@ -193,7 +201,7 @@ export default function App() {
 
       {prompt && <ProfilePrompt user={user} onSaved={(u) => { setUser(u); setPrompt(false); }} onLater={() => setPrompt(false)} />}
 
-      {guide && (
+      {guide && demo?.showPassword && (
         <div className="guide-shade" onClick={() => setGuide(false)}>
           <aside className="guide" onClick={(e) => e.stopPropagation()} aria-label="Demo guide">
             <div className="guide-head">
@@ -214,7 +222,7 @@ export default function App() {
               ))}
             </ol>
             <div className="guide-foot">
-              <button onClick={resetDemo}>Start over: reset demo data</button>
+              <button onClick={resetDemo}>Reset shared demo data</button>
               <span className="muted small">Signed in as {user.displayName}</span>
             </div>
           </aside>

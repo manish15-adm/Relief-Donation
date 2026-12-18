@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Sign-in, accounts and permission checks.
@@ -65,12 +66,13 @@ public class AuthService {
     private final ArrayDeque<Long> signups = new ArrayDeque<>();
 
     public AuthService(JdbcClient jdbc, AuditService audit, NotificationService notifications,
-                       SettingsService settings, @Value("${app.show-demo-password:false}") boolean demoMode) {
+                       SettingsService settings, @Value("${app.show-demo-password:false}") boolean demoMode,
+                       @Value("${RELIEFMATCH_CI_RESET:false}") boolean isolatedCi) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.notifications = notifications;
         this.settings = settings;
-        this.demoMode = demoMode;
+        this.demoMode = demoMode && isolatedCi;
     }
 
     public record LoginResult(String token, CurrentUser user, Boolean created) {
@@ -78,14 +80,17 @@ public class AuthService {
 
     // ---------------------------------------------------------------- sign-in
 
-    public LoginResult login(String username, String password) {
+    public LoginResult login(String username, String password, String expectedRole) {
+        if (expectedRole != null && !ROLES.contains(expectedRole)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a valid sign-in option");
+        }
         String name = loginName(username);
         if (name.isEmpty() || name.length() > 60 || password == null || password.isEmpty()
                 || password.length() > 200) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Wrong username or password");
         }
         checkThrottle(name);
-        List<Map<String, Object>> rows = jdbc.sql("SELECT id, password_hash, active, approval FROM app_user"
+        List<Map<String, Object>> rows = jdbc.sql("SELECT id, password_hash, role, active, approval FROM app_user"
                 + " WHERE username = ?").param(name).query().listOfRows();
         // The same amount of work is done whether or not the account exists.
         String hash = rows.isEmpty() ? DUMMY_HASH : (String) rows.get(0).get("password_hash");
@@ -97,64 +102,69 @@ public class AuthService {
         }
         requireUsable(rows.get(0));
         failures.remove(name);
+        if (expectedRole != null && !expectedRole.equals(rows.get(0).get("role"))) {
+            audit.log(name, "LOGIN_ROLE_MISMATCH", "Selected " + expectedRole);
+            throw new ApiException(HttpStatus.FORBIDDEN, "Use the sign-in option for your account type.");
+        }
         return issue(((Number) rows.get(0).get("id")).longValue(), name, null);
     }
 
-    /**
-     * Donors do not fill a sign-up form. They give their mobile number, name and year of birth.
-     * First time: the account is created (username = mobile number, password = year of birth) and the details
-     * are sent to them. Next time: the same mobile number and year of birth sign them in.
-     */
-    public LoginResult donorSignIn(String phoneRaw, String nameRaw, String birthYearRaw) {
+    /** A donor must explicitly register. Returning donors authenticate against their existing account ID. */
+    @Transactional
+    public LoginResult donorSignIn(String phoneRaw, String nameRaw, String secret, String mode) {
         if (!settings.flag("phoneSignIn")) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Sign-in with a mobile number is switched off");
         }
         String phone = normalisePhone(phoneRaw);
-        String year = birthYearRaw == null ? "" : birthYearRaw.trim();
-        if (!year.matches("(19|20)[0-9]{2}") || Integer.parseInt(year) < 1920
-                || Integer.parseInt(year) > Year.now().getValue()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "Please enter your year of birth as 4 digits, for example 1990");
-        }
+        boolean registering = "register".equalsIgnoreCase(mode);
         checkThrottle(phone);
-        List<Map<String, Object>> rows = jdbc.sql("SELECT id, password_hash, active, approval FROM app_user"
-                + " WHERE username = ?").param(phone).query().listOfRows();
-        if (rows.isEmpty()) {
-            String name = clean(nameRaw, 60);
-            if (name.length() < 2) {
-                throw new ApiException(HttpStatus.BAD_REQUEST,
-                        "This mobile number is new here. Please also enter your name.");
-            }
+        if (registering) lockDonorPhone(phone);
+        List<Map<String,Object>> rows = donorRows(phone);
+        if (registering) {
+            if (!rows.isEmpty()) throw new ApiException(HttpStatus.CONFLICT,
+                    "This mobile number already has a donor account. Choose Log in instead.");
+            String name = clean(nameRaw,60);
+            if(name.length()<2) throw new ApiException(HttpStatus.BAD_REQUEST,"Please enter your full name");
+            checkNewPassword(secret);
             countSignup();
             Long id = jdbc.sql("INSERT INTO app_user (username, password_hash, role, display_name, phone,"
-                            + " created_via) VALUES (?, ?, 'DONOR', ?, ?, 'PHONE')"
-                            + " ON CONFLICT (username) DO NOTHING RETURNING id")
-                    .param(phone).param(PasswordHasher.hashLight(year)).param(name).param(phone)
+                    + " created_via, password_changed) VALUES (?, ?, 'DONOR', ?, ?, 'PHONE', TRUE)"
+                    + " ON CONFLICT (username) DO NOTHING RETURNING id")
+                    .param(phone).param(PasswordHasher.hash(secret)).param(name).param(phone)
                     .query(Long.class).optional().orElse(null);
-            if (id != null) {
-                notifications.toUser(id, "WELCOME", "Welcome to ReliefMatch, " + name + ". Your username is your"
-                        + " mobile number and your password is your year of birth. You can set your own password"
-                        + " under My account.", "account");
-                audit.log(phone, "DONOR_REGISTERED", null);
-                return issue(id, phone, Boolean.TRUE);
-            }
-            // Two requests for the same new number arrived together and the other one created the account:
-            // carry on as a normal sign-in to that account.
-            rows = jdbc.sql("SELECT id, password_hash, active, approval FROM app_user WHERE username = ?")
-                    .param(phone).query().listOfRows();
-            if (rows.isEmpty()) {
-                throw new ApiException(HttpStatus.CONFLICT, "Please try again");
-            }
+            if(id==null) throw new ApiException(HttpStatus.CONFLICT,"This mobile number is already in use. Choose Log in.");
+            notifications.toUser(id,"WELCOME","Welcome to ReliefMatch. Your donations are saved to this account. Use your mobile number and password to log in again.","my-offers");
+            audit.log(phone,"DONOR_REGISTERED",null);
+            return issue(id,phone,Boolean.TRUE);
         }
-        if (!PasswordHasher.matches(year, (String) rows.get(0).get("password_hash"))) {
+        if(rows.size()>1) throw new ApiException(HttpStatus.CONFLICT,
+                "More than one donor account has this number. Enter your donor username instead or contact the help desk.");
+        if(secret==null||secret.isEmpty()||secret.length()>200) throw new ApiException(HttpStatus.BAD_REQUEST,"Enter your password");
+        String hash=rows.isEmpty()?DUMMY_HASH:(String)rows.get(0).get("password_hash");
+        if(!PasswordHasher.matches(secret,hash)||rows.isEmpty()){
             recordFailure(phone);
-            audit.log(phone, "LOGIN_FAILED", null);
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "This mobile number is already registered and the year"
-                    + " of birth does not match. If you have set your own password, use the password sign-in.");
+            audit.log(phone,"LOGIN_FAILED",null);
+            throw new ApiException(HttpStatus.UNAUTHORIZED,"Mobile number or password is incorrect. New donors can choose Create account.");
         }
         requireUsable(rows.get(0));
         failures.remove(phone);
-        return issue(((Number) rows.get(0).get("id")).longValue(), phone, Boolean.FALSE);
+        return issue(((Number)rows.get(0).get("id")).longValue(),(String)rows.get(0).get("username"),Boolean.FALSE);
+    }
+
+    // Serialize registrations and donor phone changes across application instances. Existing legacy duplicates
+    // are deliberately not merged or deleted; all new registrations must be unique.
+    private void lockDonorPhone(String phone) {
+        jdbc.sql("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(?,81))").param(phone).query(Integer.class).single();
+    }
+    private List<Map<String,Object>> donorRows(String phone) {
+        return jdbc.sql("SELECT id, username, password_hash, active, approval FROM app_user WHERE role='DONOR'"
+                + " AND (username = ? OR regexp_replace(COALESCE(phone,''),'[^0-9]','','g') IN (?, ?, ?)) ORDER BY id")
+                .param(phone).param(phone).param("91"+phone).param("0"+phone).query().listOfRows();
+    }
+    private void checkDonorPhoneAvailable(String phone, Long self) {
+        lockDonorPhone(phone);
+        if(donorRows(phone).stream().anyMatch(row -> self==null || ((Number)row.get("id")).longValue()!=self.longValue()))
+            throw new ApiException(HttpStatus.CONFLICT,"This mobile number already has a donor account. Use the original account.");
     }
 
     /** The roles a person can ask for themselves. Donors need no approval; admins are added by an admin. */
@@ -280,6 +290,7 @@ public class AuthService {
     // ---------------------------------------------------------------- my account
 
     /** Contact details, so that camps and coordinators can reach the person. */
+    @Transactional
     public CurrentUser updateProfile(CurrentUser user, ProfileRequest req) {
         if (req == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Details are required");
@@ -301,6 +312,7 @@ public class AuthService {
         if (area.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Please choose your area");
         }
+        if ("DONOR".equals(user.role()) && !java.util.Objects.equals(phone,user.phone())) checkDonorPhoneAvailable(phone,user.id());
         boolean hasPoint = insideIndia(req.lat(), req.lon());
         jdbc.sql("UPDATE app_user SET display_name = ?, phone = ?, area_name = ?, address = ?, lat = ?, lon = ?"
                         + " WHERE id = ?")
@@ -344,6 +356,7 @@ public class AuthService {
                 .query(UserView.class).list();
     }
 
+    @Transactional
     public UserView addUser(CurrentUser admin, UserRequest req) {
         if (req == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "User details are required");
@@ -359,6 +372,7 @@ public class AuthService {
         }
         checkNewPassword(req.password());
         String phone = req.phone() == null || req.phone().isBlank() ? null : normalisePhone(req.phone());
+        if ("DONOR".equals(role) && phone != null) checkDonorPhoneAvailable(phone,null);
         Long partnerId = null;
         if (role.equals("TRANSPORT")) {
             partnerId = req.partnerId();

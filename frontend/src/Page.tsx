@@ -1,8 +1,9 @@
 import { IconCamera, IconCheck, IconImage, IconTruck } from './Icons';
+import { ModuleVisual } from './ModuleVisual';
 /** Shared page layout: a heading on a strip of tarpaulin, then the page content overlapping its hem. */
-export function Page({ kicker, title, sub, extra, aside, children }: {
+export function Page({ kicker, title, sub, extra, aside, children, visualTab }: {
   kicker?: React.ReactNode; title: React.ReactNode; sub?: React.ReactNode; extra?: React.ReactNode;
-  aside?: React.ReactNode; children: React.ReactNode;
+  aside?: React.ReactNode; children: React.ReactNode; visualTab?: string;
 }) {
   return (
     <>
@@ -14,6 +15,7 @@ export function Page({ kicker, title, sub, extra, aside, children }: {
             {sub && <p>{sub}</p>}
           </div>
           {aside && <div className="band-aside">{aside}</div>}
+          <ModuleVisual tab={visualTab} />
         </div>
         {extra && <div className="wrap band-extra">{extra}</div>}
       </div>

@@ -5,6 +5,9 @@ import com.amnex.uc61.web.ApiException;
 import com.amnex.uc61.web.Dto.OfferRequest;
 import com.amnex.uc61.web.Dto.OfferView;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +41,11 @@ public class OfferIntake {
     private final SettingsService settings;
     private final AuditService audit;
     private final StandbyService standby;
+    private record Draft(String token,long expires,OfferRequest request,Understood understood,OfferService.Plan exact,OfferService.Plan near){}
+    // In-memory, account-bound and one draft per user. No confirmation is restored after a restart.
+    private final Map<Long,Draft> drafts=new HashMap<>();
+    private static final long DRAFT_MS=5*60_000L;
+
 
     public OfferIntake(AiClient ai, OfferService offers, SettingsService settings, AuditService audit,
                        StandbyService standby) {
@@ -67,6 +75,69 @@ public class OfferIntake {
         out.put("photoChecked", Boolean.TRUE.equals(u.result().get("photoChecked")));
         out.put("lines", offers.describe(u.known()));
         return out;
+    }
+
+    public Map<String,Object> preview(CurrentUser user,OfferRequest req) {
+        Understood u=understand(user,req,true);
+        OfferService.Plan exact=offers.planExact(user,req,u.known());
+        OfferService.Plan near=offers.planNearPreview(user,req,u.known(),exact);
+        List<Map<String,Object>> described=offers.describe(u.known());
+        List<Map<String,Object>> matches=new ArrayList<>();
+        Map<Integer,Integer> placed=new HashMap<>();
+        addPreviewRows(exact,described,matches,placed,false);
+        addPreviewRows(near,described,matches,placed,true);
+        List<Map<String,Object>> leftovers=new ArrayList<>();
+        for(int i=0;i<described.size();i++){
+            Map<String,Object> item=described.get(i);
+            int left=((Number)item.get("quantity")).intValue()-placed.getOrDefault(i,0);
+            if(left>0){
+                Map<String,Object> row=new LinkedHashMap<>(item);row.put("quantity",left);
+                row.put("disposition",Boolean.TRUE.equals(item.get("accepted"))?"STANDBY":"NOT_ACCEPTED");leftovers.add(row);
+            }
+        }
+        String token=UUID.randomUUID().toString();long now=System.currentTimeMillis();
+        synchronized(drafts){
+            drafts.entrySet().removeIf(e->e.getValue().expires()<now);
+            if(!drafts.containsKey(user.id())&&drafts.size()>=50)
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"Matching is busy. Please try again shortly.");
+            // Store the checked photo only once; remove the original encoded body from the cached request.
+            OfferRequest trimmed=new OfferRequest(req.channel(),req.text(),null,req.mimeType(),req.lat(),req.lon(),req.areaName(),req.corporate(),req.targetNeedId(),req.deliveryMode(),req.pickupAddress(),req.pickupPhone(),req.pickupDate(),req.pickupWindow(),req.lines());
+            drafts.put(user.id(),new Draft(token,now+DRAFT_MS,trimmed,u,exact,near));
+        }
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("token",token);out.put("expiresInSeconds",DRAFT_MS/1000);out.put("items",described);
+        out.put("matches",matches);out.put("leftovers",leftovers);
+        out.put("deliveryMode","PICKUP".equalsIgnoreCase(req.deliveryMode())?"PICKUP":"SELF");
+        out.put("pickupAddress",req.pickupAddress());out.put("pickupDate",req.pickupDate());out.put("pickupWindow",req.pickupWindow());
+        return out;
+    }
+
+    private void addPreviewRows(OfferService.Plan plan,List<Map<String,Object>> items,List<Map<String,Object>> matches,Map<Integer,Integer> placed,boolean near){
+        for(Map<String,Object> a:plan.allocations()){
+            int idx=((Number)a.get("lineIndex")).intValue();int q=((Number)a.get("quantity")).intValue();
+            Map<String,Object> need=plan.needs().stream().filter(n->((Number)n.get("needId")).longValue()==((Number)a.get("needId")).longValue()&&items.get(idx).get("itemCode").equals(n.get("itemCode"))).findFirst().orElseThrow();
+            Map<String,Object> item=items.get(idx);Map<String,Object> row=new LinkedHashMap<>();
+            row.put("needId",need.get("needId"));row.put("camp",need.get("campName"));row.put("address",need.get("campAddress"));row.put("priority",need.get("priority"));
+            row.put("item",item.get("itemName"));row.put("neededItem",need.get("neededItemName"));row.put("unit",item.get("unit"));row.put("quantity",q);row.put("distanceKm",a.get("distanceKm"));row.put("near",near);
+            matches.add(row);placed.merge(idx,q,Integer::sum);
+        }
+    }
+
+    public OfferView confirm(CurrentUser user,String token) {
+        Draft d;
+        synchronized(drafts){
+            d=drafts.get(user.id());
+            if(d==null||d.expires()<System.currentTimeMillis()||!d.token().equals(token))
+                throw new ApiException(HttpStatus.CONFLICT,"This match review has expired or has already been used. Find matches again.");
+            drafts.remove(user.id()); // one-time token; concurrent/repeated submissions cannot create another offer
+        }
+        Understood u=d.understood();OfferRequest req=d.request();
+        String text=u.text().isEmpty()&&req.lines()!=null&&!req.lines().isEmpty()?offers.summary(u.known()):u.text();
+        String language=String.valueOf(u.result().getOrDefault("language","en"));String method=String.valueOf(u.result().getOrDefault("method",""));
+        Long id=offers.saveConfirmed(user,req,u.channel(),text,language,method,u.known(),u.photo(),d.exact(),d.near());
+        try{offers.finish(user,id,u.channel(),!d.near().allocations().isEmpty());}catch(RuntimeException e){log.error("Messages for offer {} could not be prepared",id,e);}
+        try{standby.keep(id);}catch(RuntimeException e){log.error("Standby stock for offer {} could not be saved",id,e);}
+        return offers.get(id);
     }
 
     public OfferView submit(CurrentUser user, OfferRequest req) {

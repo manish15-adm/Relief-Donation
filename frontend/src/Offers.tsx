@@ -1,3 +1,6 @@
+import { TrackingPanel } from './Tracking';
+import { Link } from './router';
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import {
   api, getConfig, type Allocation, type Analysis, type Item, type Offer, type OfferLine, type OpenNeed, type Standby, type User, type Zone,
@@ -15,7 +18,8 @@ import { DangerNote, DangerTag } from './Danger';
 import { worstZoneAt } from './geo';
 import MapView, { type MapPoint } from './MapView';
 import { useZones } from './zones';
-import { Empty, Page, PhotoPick, Progress } from './Page';
+import { Empty, Modal, Page, PhotoPick, Progress } from './Page';
+import './donor-dashboard.css';
 import type { StrKey } from './strings';
 
 type Mode = 'TEXT' | 'VOICE' | 'PHOTO' | 'LIST';
@@ -23,6 +27,9 @@ type Mode = 'TEXT' | 'VOICE' | 'PHOTO' | 'LIST';
 type BasketLine = { itemCode: string; itemName: string; unit: string; quantity: number; accepted: boolean; estimated: boolean };
 /** Used for distances until the person's place is known: roughly the middle of India. */
 const MIDDLE_OF_INDIA = { lat: 22.6, lon: 79.0 };
+type PreviewMatch={needId:number;camp:string;address:string;priority:string;item:string;neededItem:string;unit:string;quantity:number;distanceKm:number;near:boolean};
+type PreviewOffer={token:string;expiresInSeconds:number;items:{itemName:string;unit:string;quantity:number;quantityEstimated:boolean}[];matches:PreviewMatch[];leftovers:{itemName:string;unit:string;quantity:number;disposition:string}[];deliveryMode:'SELF'|'PICKUP';pickupAddress?:string;pickupDate?:string;pickupWindow?:string};
+
 const fmt = (n: number) => n.toLocaleString('en-IN');
 
 const LANGS = [
@@ -172,6 +179,7 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Offer | null>(null);
+  const [preview,setPreview]=useState<PreviewOffer|null>(null);
   const [open, setOpen] = useState<OpenNeed[]>([]);
   const [target, setTarget] = useState<OpenNeed | null>(null);
   const [campFilter, setCampFilter] = useState<number | null>(null);
@@ -281,7 +289,20 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
         body.text = '';
         body.lines = chosen;
       }
-      const offer = await api<Offer>('/offers', { method: 'POST', body });
+      const proposal=await api<PreviewOffer>('/offers/preview',{method:'POST',body});
+      setPreview(proposal);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmOffer=async()=>{
+    if(!preview||busy)return;
+    setBusy(true);setError('');
+    try{
+      const offer=await api<Offer>('/offers/confirm',{method:'POST',body:{token:preview.token}});
+      setPreview(null);
       setResult(offer);
       setText('');
       setPhoto(null);
@@ -293,8 +314,8 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
       setAdding(false);
       loadOpen();
     } catch (err) {
-      // A photo that was sent back stays in the form, with the reason, so the donor can replace it.
-      setError((err as Error).message);
+      setPreview(null);
+      setError((err as Error).message+' Review the latest match before trying again. If connection was lost, check My donations first.');
     } finally {
       setBusy(false);
     }
@@ -305,12 +326,21 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
     loadOpen();
   };
 
-  const stageReady = target ? Number(qty) > 0
+  const stageReady = target ? Number.isInteger(Number(qty)) && Number(qty) > 0 && Number(qty)<=target.remaining
     : mode === 'PHOTO' ? (review ? basket.length > 0 : !!photo)
       : mode === 'LIST' ? basket.length > 0 : text.trim().length > 0;
+  const missing: string[]=[];
+  if(!stageReady)missing.push(target?'Enter a valid item quantity within the open requirement.':mode==='PHOTO'?'Select a photo or the reviewed items.':mode==='LIST'?'Choose at least one item.':'Describe the goods you want to donate.');
+  if(!where)missing.push('Choose your location.');
+  if(delivery.mode==='PICKUP'&&!deliveryReady(delivery)){
+    if(delivery.address.trim().length<8)missing.push('Enter the full pickup address (building/house, street or landmark), not just the locality. Minimum 8 characters.');
+    if(delivery.phone.trim().length<4)missing.push('Enter a contact phone for pickup.');
+    if(!delivery.day||!delivery.window)missing.push('Select a pickup day and time.');
+    if(delivery.address.trim().length>=8&&delivery.phone.trim().length>=4&&delivery.day&&delivery.window)missing.push('Select an available pickup time (IST). A saved time may have expired.');
+  }
   const canSubmit = !busy && !!where && deliveryReady(delivery) && stageReady;
   const goLabel = busy ? (mode === 'PHOTO' && !review && !target ? t('d.reading') : t('d.finding'))
-    : target ? t('d.confirm') : mode === 'PHOTO' ? (review ? t('d.okSend') : t('d.checkPhoto')) : t('d.find');
+    : mode === 'PHOTO' && !review && !target ? t('d.checkPhoto') : 'Find match & review';
 
   // Camps with open needs, for the map
   const byCamp = new Map<number, OpenNeed[]>();
@@ -326,7 +356,7 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
   ];
 
   return (
-    <Page title={t('d.title')} sub={t('d.sub')}
+    <Page visualTab={target || review ? 'match' : mode} title={t('d.title')} sub={t('d.sub')}
       aside={<div className="band-stat"><b><CountUp value={open.length} /></b><span>{t('d.openNow')}</span></div>}>
       <div className="donate">
         <div className="donate-form" id="donate-form">
@@ -425,11 +455,25 @@ export function MakeOffer({ user, initialText = '' }: { user: User; initialText?
             )}
 
             {error && <div className="error" role="alert">{error}</div>}
+            {!busy&&missing.length>0&&<div className="offer-missing" role="status"><b>Complete these details to find a match:</b><ul>{missing.map(m=><li key={m}>{m}</li>)}</ul></div>}
             <div className="go-bar"><button className="primary big" id="offer-go" disabled={!canSubmit} onClick={submit}>{goLabel}</button></div>
           </div>
 
           {busy && <div className="radar" role="status"><span /><span /><span /><IconPin size={26} /><p>{mode === 'PHOTO' && !review && !target ? t('d.reading') : t('d.matching')}</p></div>}
           {result && <OfferResult offer={result} fresh user={user} onGive={choose} onChanged={refreshResult} />}
+          {preview&&createPortal(<Modal title="Review your donation" wide onClose={()=>{if(!busy)setPreview(null)}}>
+            <div className="match-preview" id="match-review">
+              <p className="notice"><IconInfo size={18}/> Nothing has been saved or reserved yet. Review the proposed matches before confirming. Valid for five minutes.</p>
+              <h3>Your offered items</h3><ul className="preview-items">{preview.items.map((i,index)=><li key={index}><b>{fmt(i.quantity)} {i.unit} · {i.itemName}</b>{i.quantityEstimated&&<small>Estimated quantity</small>}</li>)}</ul>
+              <h3>Recommended camps</h3>
+              {preview.matches.length===0&&<p>No matching camp is available now. Review the unmatched items below.</p>}
+              {preview.matches.map((m,index)=><article className="preview-match-row" key={index}><div><b>{fmt(m.quantity)} {m.unit} · {m.item}</b><p>{m.camp}</p><small>{m.address} · {m.priority} priority{typeof m.distanceKm==='number'? ` · ${m.distanceKm.toFixed(1)} km straight-line`:''}</small>{m.near&&<p className="notice">Proposed substitute for {m.neededItem}. Coordinator approval required.</p>}</div><span className="dashboard-status">{m.near?'Near match':'Proposed match'}</span></article>)}
+              {preview.leftovers.length>0&&<><h3>Items without a current match</h3>{preview.leftovers.map((i,index)=><div className="preview-match-row" key={index}><b>{fmt(i.quantity)} {i.unit} · {i.itemName}</b><span>{i.disposition==='STANDBY'?'Save to standby list':'Not accepted; no delivery'}</span></div>)}</>}
+              <h3>Delivery method</h3><p>{preview.deliveryMode==='PICKUP'?<>Pickup requested at <b>{preview.pickupAddress}</b> on {preview.pickupDate}, {preview.pickupWindow} (IST). Transport assignment is not guaranteed until confirmation.</>:<>You will bring the goods to the listed camp. The available handover time will be assigned after confirmation.</>}</p>
+              <p className="muted small">If requirements change before confirmation, you will be asked to review a new match. We will not silently switch camps.</p>
+              <div className="modal-foot"><button type="button" disabled={busy} onClick={()=>setPreview(null)}>Edit / cancel</button><button type="button" className="primary big" id="confirm-donation" disabled={busy} onClick={confirmOffer}>{busy?'Confirming…':preview.matches.length?'Confirm donation':'Save offer to my history'}</button></div>
+            </div>
+          </Modal>,document.body)}
         </div>
 
         <div className="donate-needs">
@@ -564,6 +608,7 @@ export function OfferResult({ offer, fresh = false, user, hideAsked = false, onG
                   {a.nearMatch && status === 'PROPOSED' && <div className="ticket-note notice"><IconInfo size={18} /><span>{t('o.near', { item: a.neededItemName })} {t('o.slotAfter')}</span></div>}
                   {a.nearMatch && (status === 'SCHEDULED' || status === 'DELIVERED') && <div className="ticket-note muted small">{t('o.nearOk', { item: a.neededItemName })}</div>}
                   {(status === 'DECLINED' || (status === 'CANCELLED' && a.status === 'CANCELLED')) && a.decisionNote && <div className="ticket-note muted small">{a.decisionNote}</div>}
+                  {user && (status === 'SCHEDULED' || status === 'DELIVERED') && <TrackingPanel id={a.id} onChanged={onChanged} />}
                   {status === 'DELIVERED' && <div className="thanks"><IconHeart size={18} /><span>{thanks(offer.language, a, l)}</span></div>}
                 </div>
               );
@@ -589,8 +634,10 @@ export function MyOffers({ user }: { user: User }) {
   const [standby, setStandby] = useState<Standby[]>([]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [more,setMore]=useState(false),[loading,setLoading]=useState(false);
   const load = () => {
-    api<Offer[]>('/offers/mine').then(setOffers).catch((e) => setError(e.message));
+    setError('');
+    api<Offer[]>('/offers/mine').then(rows=>{setOffers(rows);setMore(rows.length===20)}).catch((e) => setError(e.message));
     api<Standby[]>('/standby/mine').then(setStandby).catch(() => undefined);
   };
   useEffect(() => {
@@ -599,6 +646,10 @@ export function MyOffers({ user }: { user: User }) {
     const timer = window.setInterval(() => api<Standby[]>('/standby/mine').then(setStandby).catch(() => undefined), 20000);
     return () => window.clearInterval(timer);
   }, []);
+  const loadEarlier=async()=>{
+    if(loading)return;setLoading(true);setError('');
+    try{const rows=await api<Offer[]>(`/offers/mine?offset=${offers?.length??0}`);setOffers(old=>[...(old??[]),...rows.filter(row=>!old?.some(x=>x.id===row.id))]);setMore(rows.length===20)}catch(e){setError((e as Error).message)}finally{setLoading(false)}
+  };
   const allocs = (offers ?? []).flatMap((o) => o.lines.flatMap((l) => l.allocations)).filter((a) => a.status === 'SCHEDULED' || a.status === 'DELIVERED');
   const units = allocs.reduce((s, a) => s + a.quantity, 0);
   const delivered = allocs.filter((a) => a.status === 'DELIVERED').reduce((s, a) => s + a.quantity, 0);
@@ -613,6 +664,7 @@ export function MyOffers({ user }: { user: User }) {
           <div className="band-stat"><b><CountUp value={camps} /></b><span>{t('m.camps')}</span></div>
         </div>
       )}>
+      <div className="history-account card"><div><b>{user.displayName}</b><p className="muted small">Donor account #{user.id} · {user.createdVia==='PHONE'?'Mobile ending '+user.username.slice(-4):user.username}{user.createdVia==='SEED'?' · shared demo account':''}</p></div><div className="row gap"><Link to="donor-dashboard">My dashboard</Link><button type="button" onClick={load}>Refresh history</button><Link to="donate" className="primary">Make a donation</Link></div></div>
       {error && <div className="error" role="alert">{error}</div>}
       {note && <div className="success" role="status"><IconCheck size={18} /> {note}</div>}
       {asked.length > 0 && (
@@ -621,8 +673,11 @@ export function MyOffers({ user }: { user: User }) {
           {asked.map((s) => <StandbyCard key={s.id} s={s} user={user} onDone={(m) => { setNote(m); load(); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />)}
         </section>
       )}
-      {offers && offers.length === 0 && <Empty icon={<IconTruck size={34} />} title={t('m.none')} text={t('m.noneText')} />}
+      {offers===null&&!error&&<p role="status">Loading your saved donations…</p>}
+      {offers && offers.length === 0 && <div className="history-empty"><Empty icon={<IconTruck size={34} />} title={t('m.none')} text="No saved offers belong to this account. If you previously donated, confirm this is the same donor account and database."/><Link to="donate" className="primary">Donate items →</Link></div>}
+      {!!offers?.length&&<div className="feature-callout"><div><b>{offers.length} saved donation{offers.length===1?'':'s'} shown</b><p>Open Track donation on any scheduled allocation to see its QR, match explanation and handover status. Verified receipts appear after delivery.</p></div></div>}
       <div className="passes">{(offers ?? []).map((o) => <OfferResult key={o.id} offer={o} user={user} hideAsked onChanged={load} />)}</div>
+      {more&&<button type="button" onClick={loadEarlier} disabled={loading}>{loading?'Loading…':'Load earlier donations'}</button>}
     </Page>
   );
 }

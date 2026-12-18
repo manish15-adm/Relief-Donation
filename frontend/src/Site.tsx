@@ -7,10 +7,11 @@ import { IconAlert, IconArrow, IconBook, IconBox, IconCheck, IconClock, IconCog,
 import sim from './data/simulation.json';
 import { getPrefs, setPrefs, SIZES, type Lang } from './prefs';
 import { Link } from './router';
+import { ModuleVisual } from './ModuleVisual';
 import { ReliefSlides } from './Scenes';
 import heroImage from './relief-images/reference-illustration.webp';
 import handoverImage from './relief-images/hero.webp';
-import { DonorSignIn, type SignedIn } from './SignIn';
+import { DonorSignIn, StaffAccessLinks, type SignedIn } from './SignIn';
 
 const tr = (en:string, hi:string, gu:string) => ({en,hi,gu})[getPrefs().lang];
 
@@ -56,7 +57,7 @@ export function SiteFrame({ route, children }: { route: string; children: React.
       <main id="content" tabIndex={-1}>{children}</main>
       <footer className="site-foot">
         <div className="wrap">
-          <span>ReliefMatch, part of SurakshaSetu 360. {t('c.synthetic')}</span>
+          <span>ReliefMatch v0.8.6, part of SurakshaSetu 360 · <Link to="privacy">Test data</Link></span>
           <span className="footer-controls"><DisplayControls onLight only="display" /></span><span className="row gap"><Link to="accessibility">{t('n.access')}</Link><Link to="privacy">{t('n.privacy')}</Link><Link to="help">{t('n.help')}</Link></span>
         </div>
       </footer>
@@ -93,7 +94,7 @@ export function Home({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: Sign
             <p className="intro-lead">{tr('Find a nearby relief camp that needs what you can give. Check the quantity, get a delivery time and follow your donation to the camp.','पास के राहत शिविर की ज़रूरत से अपने सामान का मिलान करें। मात्रा, समय और डिलीवरी की स्थिति देखें।','નજીકના રાહત કેમ્પની જરૂરિયાત સાથે તમારા સામાનનો મેળ કરો. જથ્થો, સમય અને ડિલિવરીની સ્થિતિ જુઓ.')}</p>
             <div className="pitch-actions">
               <button className="primary" onClick={() => document.getElementById('quick-signin')?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}>{tr('Offer supplies','सामान दें','સામાન આપો')} <IconArrow size={18}/></button>
-              <Link className="outline-action" to="sign-in"><IconPin size={18}/>{tr('Explore needs','ज़रूरतें देखें','જરૂરિયાત જુઓ')}</Link>
+              <Link className="outline-action" to="explore-needs"><IconPin size={18}/>{tr('Explore needs','ज़रूरतें देखें','જરૂરિયાત જુઓ')}</Link>
             </div>
             <small className="trust-line"><IconShield size={16}/>{tr('Verified requests only. Goods only. No payments.','केवल सत्यापित माँगें और सामान। पैसे नहीं।','ફક્ત ચકાસેલી જરૂરિયાતો અને વસ્તુઓ. પૈસા નહીં.')}</small>
           </div>
@@ -103,8 +104,8 @@ export function Home({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: Sign
           <div className="path-title"><h2 id="role-h">{tr('How will you help?','आप कैसे मदद करेंगे?','તમે કેવી રીતે મદદ કરશો?')}</h2><Link to="how-it-works">{t('n.how')} <IconArrow size={16}/></Link></div>
           <div className="civic-roles">
             <Link to="sign-in" className="role-path"><i><IconBox size={23}/></i><span><b>{tr('Donate goods','सामान दें','સામાન આપો')}</b><small>{t('h.giveText')}</small></span><IconArrow size={18}/></Link>
-            <Link to="register" className="role-path"><i><IconPin size={23}/></i><span><b>{tr('Post a need','ज़रूरत दर्ज करें','જરૂરિયાત નોંધો')}</b><small>{t('h.campText')}</small></span><IconArrow size={18}/></Link>
-            <Link to="sign-in" className="role-path"><i><IconShield size={23}/></i><span><b>{tr('Coordinate relief','राहत का समन्वय करें','રાહતનું સંકલન કરો')}</b><small>{t('h.coordText')}</small></span><IconArrow size={18}/></Link>
+            <Link to="volunteer-login" className="role-path"><i><IconPin size={23}/></i><span><b>{tr('Post a need','ज़रूरत दर्ज करें','જરૂરિયાત નોંધો')}</b><small>{t('h.campText')}</small></span><IconArrow size={18}/></Link>
+            <Link to="coordinator-login" className="role-path"><i><IconShield size={23}/></i><span><b>{tr('Coordinate relief','राहत का समन्वय करें','રાહતનું સંકલન કરો')}</b><small>{t('h.coordText')}</small></span><IconArrow size={18}/></Link>
           </div>
         </section>
         <section className="quick-deck section">
@@ -117,6 +118,7 @@ export function Home({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: Sign
           <div className="card" id="quick-signin">
             <h2>{t('s.donor')}</h2><p className="muted">{t('s.donorText')}</p>
             <DonorSignIn demo={demo} onDone={onDone} />
+            <StaffAccessLinks/>
           </div>
         </section>
         <section className="gallery-deck" aria-labelledby="gallery-title"><div className="gallery-heading"><h2 id="gallery-title">{tr('Relief in action','राहत कार्य','રાહત કાર્ય')}</h2><small>{tr('AI-generated scenes','AI से निर्मित दृश्य','AI દ્વારા બનાવેલ દૃશ્યો')}</small></div><ReliefSlides /></section>
@@ -149,7 +151,7 @@ export function Home({ demo, onDone }: { demo: DemoInfo | null; onDone: (r: Sign
 }
 
 function TextPage({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div className="wrap section"><div className="prose"><h1>{title}</h1>{children}</div></div>;
+  return <div className="wrap section"><div className="prose"><h1>{title}</h1><ModuleVisual variant="public" />{children}</div></div>;
 }
 
 export function HowItWorks() {
@@ -163,7 +165,7 @@ export function HowItWorks() {
       </ol>
       <h2><i className="eico"><IconGift size={18} /></i>If you want to give</h2>
       <ol>
-        <li>Sign in with your mobile number and year of birth. There is no form to fill.</li>
+        <li>Create a donor account using your mobile number and a password. Return with those same credentials.</li>
         <li>Say what you have: type it, speak it, or send a photo. English, Hindi and Gujarati all work.</li>
         <li>You see the camp that needs it most and is nearest to you, with a one-hour time to bring it. If you cannot travel, ask for a pickup and a transport partner collects it.</li>
         <li>If camps cannot use an item, you are told so straight away, and shown what is needed instead.</li>
@@ -244,9 +246,9 @@ export function Help() {
       <details><summary>I cannot travel to the camp</summary><p>Choose "Please pick them up" when you donate and give your address. A transport partner collects the items and you can follow the pickup in My donations.</p></details>
       <details><summary>Why was my photo sent back?</summary><p>Every photo is checked. A file that is not a picture, a blank or very dark picture, or a picture that does not show relief items is returned with the reason. Take a clear photo of the items, or type what you have instead.</p></details>
       <details><summary>My offer says "Waiting for approval"</summary><p>Your item is close to, but not the same as, what a camp asked for. A coordinator checks with the camp whether it can be used. You get a message with the answer and, if approved, your time.</p></details>
-      <details><summary>I forgot my password</summary><p>If you signed in with your mobile number and never set a password, it is your year of birth. Otherwise, ask the relief help desk to reset it.</p></details>
+      <details><summary>I forgot my password</summary><p>Contact the relief help desk for account recovery. SMS recovery is not currently available.</p></details>
       <h2><i className="eico"><IconUsers size={18} /></i>For volunteers</h2>
-      <details><summary>How do I get an account?</summary><p>Use "Register here" on the sign-in page. An administrator checks your details and approves the registration. You can sign in as soon as that is done.</p></details>
+      <details><summary>How do I get an account?</summary><p>Donors can choose Create account. Volunteers, coordinators and transport partners can choose their sign-in button and request an account. An administrator checks your details and approves the registration. You can sign in as soon as that is done.</p></details>
       <details><summary>What counts as proof?</summary><p>A clear photo of the camp, the empty store room, or the written request signed by the camp in-charge. The same photo cannot be used for two requests without the coordinator noticing.</p></details>
       <h2><i className="eico"><IconPhone size={18} /></i>Who can see my phone number?</h2>
       <p>Relief coordinators and administrators see it in full, so they can call you about a delivery. Camp volunteers see only the last four digits. A transport partner sees the pickup phone number for a pickup assigned to them. Nobody else sees it.</p>
@@ -315,7 +317,7 @@ export function Privacy() {
         <li>The key for the AI service is typed in by the administrator, kept on the server and never shown again.</li>
       </ul>
       <h2><i className="eico"><IconInfo size={18} /></i>A weak point you should know about</h2>
-      <p>A donor's first password is their year of birth, which is easy to guess. The lock after five wrong tries limits the risk, and donors are asked to set their own password. For real use, a one-time code sent by SMS is the stronger choice.</p>
+      <p>New donors choose a password. Use a strong, unique password for your account. Mobile ownership is not verified in this demonstration; production use requires phone verification and secure account recovery.</p>
     </TextPage>
   );
 }

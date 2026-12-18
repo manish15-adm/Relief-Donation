@@ -13,6 +13,8 @@ import com.amnex.uc61.web.Dto.ProposalView;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,6 +32,7 @@ public class OfferController {
     private final OfferIntake intake;
     private final OfferService offers;
     private final StandbyService standby;
+    @Value("${RELIEFMATCH_CI_RESET:false}") private boolean isolatedCi;
 
     public OfferController(OfferIntake intake, OfferService offers, StandbyService standby) {
         this.intake = intake;
@@ -53,12 +56,27 @@ public class OfferController {
     public OfferView create(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,
                             @RequestBody OfferRequest req) {
         AuthService.requireRole(user, "DONOR", "ADMIN");
+        if(!isolatedCi)throw new ApiException(HttpStatus.CONFLICT,"Review your match before confirming a donation. Refresh the website to use the new flow.");
         return intake.submit(user, req);
     }
 
+    @PostMapping("/offers/preview")
+    public Map<String,Object> preview(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,@RequestBody OfferRequest req){
+        AuthService.requireRole(user,"DONOR","ADMIN");
+        return intake.preview(user,req);
+    }
+    public record ConfirmOffer(String token){}
+    @PostMapping("/offers/confirm")
+    public OfferView confirm(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,@RequestBody ConfirmOffer req){
+        AuthService.requireRole(user,"DONOR","ADMIN");
+        return intake.confirm(user,req.token());
+    }
+
     @GetMapping("/offers/mine")
-    public List<OfferView> mine(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user) {
-        return offers.mine(user);
+    public List<OfferView> mine(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,
+                                @RequestParam(name="offset",defaultValue="0") int offset) {
+        AuthService.requireRole(user,"DONOR","ADMIN");
+        return offers.mine(user,Math.max(0,offset));
     }
 
     /** Near-match offers waiting for a coordinator's decision. */

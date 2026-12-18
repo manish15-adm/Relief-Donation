@@ -10,11 +10,11 @@ public final class Dto {
 
     // ---------------------------------------------------------------- accounts
 
-    public record LoginRequest(String username, String password) {
+    public record LoginRequest(String username, String password, String expectedRole) {
     }
 
     /** A donor signs in with a mobile number. The name is only needed the first time. */
-    public record DonorRequest(String phone, String name, String birthYear) {
+    public record DonorRequest(String phone, String name, String birthYear, String password, String mode) {
     }
 
     /**

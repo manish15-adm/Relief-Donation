@@ -1,0 +1,40 @@
+import {useEffect,useState} from 'react';
+import {api,type User} from './api';
+import {Page} from './Page';
+import {Link} from './router';
+import {IconGift,IconPin,IconTruck,IconCheck,IconShield,IconClock,IconBox} from './Icons';
+import {TrackingPanel} from './Tracking';
+import './donor-dashboard.css';
+
+type Totals={totalDonations:number;campsHelped:number;pendingDeliveries:number;completedDeliveries:number;awaitingApproval:number;verifiedReceipts:number;standbyItems:number};
+type DeliveryRow={id:number;offerId:number;itemName:string;unit:string;quantity:number;campName:string;status:string;pickupStatus:string|null;deliveryMode:string;scheduledAt:string|null;deliveredAt:string|null;proofAt:string|null;verified:boolean};
+const fmt=(n:number)=>n.toLocaleString('en-IN');
+const esc=(s:unknown)=>String(s??'Not recorded').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]??c));
+function download(row:DeliveryRow,user:User){
+ if(row.status!=='DELIVERED')return;
+ const doc=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ReliefMatch acknowledgement RM-${row.id}</title><style>body{font:16px/1.6 Arial,sans-serif;color:#14294b;background:#f1f5fa;margin:0;padding:28px}main{max-width:700px;margin:auto;background:white;border:1px solid #aabbd8;border-radius:18px;padding:32px}h1{line-height:1.2;font-size:32px}header{font-weight:bold;color:#2454d6}dt{font-size:13px;color:#50617d;margin-top:16px}dd{margin:0;font-weight:bold}small{color:#50617d}@media print{body{padding:0;background:white}main{border:0}}</style><main><header>ReliefMatch • Delivery acknowledgement</header><h1>Thank you, ${esc(user.displayName)}</h1><p>${row.verified?'The platform recorded a camp PIN and delivery photograph.':'The delivery was marked received in the platform. No PIN/photo verification is recorded.'}</p><dl><dt>Record number</dt><dd>RM-${row.id}</dd><dt>Donation reference</dt><dd>#${row.offerId}</dd><dt>Goods delivered</dt><dd>${esc(row.quantity)} ${esc(row.unit)} · ${esc(row.itemName)}</dd><dt>Receiving camp</dt><dd>${esc(row.campName)}</dd><dt>Delivery recorded</dt><dd>${esc(row.deliveredAt)}</dd><dt>Verification</dt><dd>${row.verified?'PIN and photo recorded '+esc(row.proofAt)+' (IST)':'Standard received record'}</dd></dl><p><small>Platform acknowledgement only. Not a government certificate, tax receipt or independent verification. Demonstration installations contain synthetic data.</small></p><p><small>Use your browser’s Print / Save as PDF to make a PDF copy.</small></p></main></html>`;
+ const url=URL.createObjectURL(new Blob([doc],{type:'text/html;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`ReliefMatch-acknowledgement-RM-${row.id}.html`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+export default function DonorDashboard({user}:{user:User}){
+ const [totals,setTotals]=useState<Totals|null>(null),[err,setErr]=useState(''),[rows,setRows]=useState<DeliveryRow[]|null>(null);
+ const [tab,setTab]=useState<'SCHEDULED'|'DELIVERED'>('SCHEDULED'),[more,setMore]=useState(false),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
+ useEffect(()=>{let live=true;const load=()=>api<Totals>('/donor-dashboard').then(x=>{if(live)setTotals(x)}).catch(e=>{if(live)setErr(e.message)});load();const timer=setInterval(load,15000);return()=>{live=false;clearInterval(timer)}},[user.id,revision]);
+ useEffect(()=>{let live=true;setRows(null);setMore(false);setErr('');api<DeliveryRow[]>(`/donor-dashboard/deliveries?status=${tab}`).then(x=>{if(live){setRows(x);setMore(x.length===20)}}).catch(e=>{if(live)setErr(e.message)});return()=>{live=false}},[user.id,tab,revision]);
+ const earlier=async()=>{if(busy)return;setBusy(true);setErr('');try{const x=await api<DeliveryRow[]>(`/donor-dashboard/deliveries?status=${tab}&offset=${rows?.length??0}`);setRows(old=>[...(old??[]),...x.filter(y=>!old?.some(z=>y.id===z.id))]);setMore(x.length===20)}catch(e){setErr((e as Error).message)}finally{setBusy(false)}};
+ const cards=[{title:'Total donations',value:totals?.totalDonations,note:'Offers submitted',icon:<IconGift size={24}/>,color:'blue'},{title:'Camps helped',value:totals?.campsHelped,note:'Distinct camps receiving goods',icon:<IconPin size={24}/>,color:'green'},{title:'Pending deliveries',value:totals?.pendingDeliveries,note:'Scheduled consignments',icon:<IconTruck size={24}/>,color:'amber'},{title:'Completed deliveries',value:totals?.completedDeliveries,note:'Consignments marked received',icon:<IconCheck size={24}/>,color:'teal'}];
+ return <Page title={`Welcome, ${user.displayName}`} sub="Track your relief contributions, deliveries and acknowledgements in one place." aside={<div className="dashboard-actions"><Link to="donate" className="primary">Make a donation</Link><Link to="my-donations">View donation history →</Link></div>}>
+  {err&&<div className="error" role="alert">{err}</div>}
+  <div className="dashboard-heading"><h2>My impact</h2><button onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
+  <div className="donor-metrics" aria-label="Personal donation totals">{cards.map(c=><article className="donor-metric card" key={c.title}><span className={`metric-icon ${c.color}`}>{c.icon}</span><span>{c.title}</span><strong data-metric={c.title}>{c.value===undefined?'—':fmt(c.value)}</strong><small>{c.note}</small></article>)}</div>
+  <div className="donor-secondary card"><div><IconShield size={20}/><b>{totals?fmt(totals.verifiedReceipts):'—'}</b><span>PIN/photo verified receipts</span></div><div><IconClock size={20}/><b>{totals?fmt(totals.awaitingApproval):'—'}</b><span>Near matches awaiting approval</span></div><div><IconBox size={20}/><b>{totals?fmt(totals.standbyItems):'—'}</b><span>Standby item lines</span></div></div>
+  <section className="donor-deliveries card"><div className="dashboard-heading"><h2>My deliveries</h2><Link to="my-donations">Full history</Link></div>
+   <div className="dashboard-tabs" role="group" aria-label="Delivery status"><button type="button" aria-pressed={tab==='SCHEDULED'} disabled={busy} onClick={()=>setTab('SCHEDULED')}>Pending{totals?` (${totals.pendingDeliveries})`:''}</button><button type="button" aria-pressed={tab==='DELIVERED'} disabled={busy} onClick={()=>setTab('DELIVERED')}>Completed & acknowledgements{totals?` (${totals.completedDeliveries})`:''}</button></div>
+   {rows===null&&!err&&<p role="status">Loading your deliveries…</p>}
+   {rows?.length===0&&<div className="dashboard-empty"><IconTruck size={28}/><b>{tab==='SCHEDULED'?'No pending deliveries':'No completed deliveries yet'}</b><p>{tab==='SCHEDULED'?'Confirmed matches appear here.':'Acknowledgements become available after the receiving camp records delivery.'}</p><Link to="donate">Donate items</Link></div>}
+   {(rows??[]).map(row=><article className="dashboard-delivery" key={row.id} data-dashboard-delivery={row.id}><div className="dashboard-delivery-main"><div><b>{fmt(row.quantity)} {row.unit} · {row.itemName}</b><p>{row.campName}</p><small>RM-{row.id} · Donation #{row.offerId} · {row.status==='DELIVERED'?row.deliveredAt??'Delivery date not recorded':row.deliveryMode==='PICKUP'?'Pickup requested':row.scheduledAt??'Scheduled'}</small></div><span className={`dashboard-status ${row.status==='DELIVERED'?'delivered':'pending'}`}>{row.status==='DELIVERED'?(row.verified?'PIN/photo verified':'Received'):row.pickupStatus?.replaceAll('_',' ').toLowerCase()??'Scheduled'}</span></div>
+    {row.status==='DELIVERED'?<button className="primary acknowledgement" type="button" onClick={()=>download(row,user)}>Download acknowledgement</button>:<TrackingPanel id={row.id} onChanged={()=>setRevision(v=>v+1)}/>}</article>)}
+   {more&&<button type="button" onClick={earlier} disabled={busy}>{busy?'Loading…':'Load more deliveries'}</button>}
+   {tab==='DELIVERED'&&!!rows?.length&&<p className="muted small">Acknowledgements download as printable HTML. Open the file and choose Print → Save as PDF.</p>}
+  </section>
+ </Page>;
+}

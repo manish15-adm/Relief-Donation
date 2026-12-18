@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, type Partner, type Role, type User, type UserRow } from './api';
 import { CountUp } from './anim';
 import { IconCheck, IconDownload, IconPlus, IconX } from './Icons';
@@ -13,6 +14,8 @@ export default function Users({ user }: { user: User }) {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [filter, setFilter] = useState('ALL');
   const [adding, setAdding] = useState(false);
+  const [confirmPassword,setConfirmPassword]=useState('');
+  const [saving,setSaving]=useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [f, setF] = useState({ username: '', displayName: '', role: 'VOLUNTEER', organisation: '', phone: '', password: '', partnerId: '' });
@@ -33,23 +36,27 @@ export default function Users({ user }: { user: User }) {
   };
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(saving)return;
     setError('');
+    if(f.password!==confirmPassword){setError('Passwords do not match.');return;}
+    setSaving(true);
     try {
       await api('/admin/users', { method: 'POST', body: { ...f, partnerId: f.partnerId ? Number(f.partnerId) : null } });
       setNote(`${f.displayName} was added and can sign in as ${f.username.toLowerCase()}.`);
       setAdding(false);
+      setConfirmPassword('');
       setF({ username: '', displayName: '', role: 'VOLUNTEER', organisation: '', phone: '', password: '', partnerId: '' });
       load();
     } catch (err) {
       setError((err as Error).message);
-    }
+    } finally {setSaving(false)}
   };
   const pending = rows.filter((r) => r.approval === 'PENDING');
   const shown = rows.filter((r) => r.approval !== 'PENDING' && (filter === 'ALL' || r.role === filter));
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   return (
-    <Page title="Users" sub="Everyone who can sign in. Volunteers, transport partners and coordinators who register themselves wait here for your approval. Donors need no approval."
+    <Page visualTab={filter} title="Users" sub="Everyone who can sign in. Volunteers, transport partners and coordinators who register themselves wait here for your approval. Donors need no approval."
       aside={(
         <div className="band-stats">
           <div className="band-stat"><b><CountUp value={rows.length} /></b><span>accounts</span></div>
@@ -88,7 +95,7 @@ export default function Users({ user }: { user: User }) {
         <div className="row gap">
           <button onClick={() => exportCsv('users.csv', ['Name', 'Username', 'Role', 'Organisation', 'Phone', 'Area', 'Created', 'Last sign-in', 'Active'],
             shown.map((r) => [r.displayName, r.username, r.role, r.organisation, r.phone, r.areaName, r.createdAt, r.lastLoginAt, r.active ? 'yes' : 'no']))}><IconDownload size={18} /> Save as CSV</button>
-          <button className="primary" id="add-user" onClick={() => { setAdding(true); setError(''); }}><IconPlus size={18} /> Add a user</button>
+          <button className="primary" id="add-user" onClick={() => { setAdding(true); setConfirmPassword(''); setF(old=>({...old,password:''})); setError(''); }}><IconPlus size={18} /> Create user</button>
         </div>
       </div>
       <div className="table-wrap">
@@ -115,8 +122,8 @@ export default function Users({ user }: { user: User }) {
         </table>
       </div>
 
-      {adding && (
-        <Modal title="Add a user" onClose={() => setAdding(false)}>
+      {adding && createPortal(
+        <Modal title="Create user" onClose={() => {if(!saving){setAdding(false);setConfirmPassword('');setF(old=>({...old,password:''}))}}}>
           <form onSubmit={add}>
             <div className="form-row">
               <label>Full name<input id="nu-name" value={f.displayName} onChange={set('displayName')} maxLength={60} required /></label>
@@ -128,8 +135,9 @@ export default function Users({ user }: { user: User }) {
             </div>
             <div className="form-row">
               <label>Username<input id="nu-user" value={f.username} onChange={set('username')} maxLength={30} required /></label>
-              <label>First password (8 or more characters)<input id="nu-pass" type="password" autoComplete="new-password" value={f.password} onChange={set('password')} maxLength={100} required /></label>
+              <label>First password (8 or more characters)<input id="nu-pass" type="password" minLength={8} autoComplete="new-password" value={f.password} onChange={set('password')} maxLength={100} required /></label>
             </div>
+            <label>Confirm first password<input id="nu-confirm" type="password" minLength={8} autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required/></label>
             <div className="form-row">
               <label>Organisation<input value={f.organisation} onChange={set('organisation')} maxLength={80} /></label>
               <label>Mobile number<input inputMode="tel" value={f.phone} onChange={set('phone')} maxLength={16} /></label>
@@ -138,14 +146,14 @@ export default function Users({ user }: { user: User }) {
               <label>Transport partner
                 <select value={f.partnerId} onChange={set('partnerId')} required>
                   <option value="">Choose…</option>
-                  {partners.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {partners.filter(p=>p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </label>
             )}
             {error && <div className="error" role="alert">{error}</div>}
-            <div className="modal-foot"><button type="button" onClick={() => setAdding(false)}>Cancel</button><button className="primary" id="nu-save">Add user</button></div>
+            <div className="modal-foot"><button type="button" disabled={saving} onClick={() => {setAdding(false);setConfirmPassword('');setF(old=>({...old,password:''}))}}>Cancel</button><button className="primary" id="nu-save" disabled={saving}>{saving?'Creating…':'Create user'}</button></div>
           </form>
-        </Modal>
+        </Modal>,document.body
       )}
     </Page>
   );

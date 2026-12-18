@@ -115,7 +115,7 @@ export type Pickup = {
   slotStart: string | null; slotEnd: string | null; pickupStatus: string; status: string; partnerId: number | null;
   partnerName: string | null; pickupWhen: string | null;
 };
-export type Partner = { id: number; name: string; kind: string; phone: string | null; districts: string; active: boolean; openJobs: number };
+export type Partner = { id: number; name: string; kind: string; phone: string | null; districts: string; active: boolean; openJobs: number; hasActiveUser?: boolean };
 
 export type Note = { id: number; kind: string; body: string; link: string | null; at: string; unread: boolean };
 export type Work = { reviews: number; proposals: number; registrations: number; pickups: number; locations: number; standby: number };

@@ -2,12 +2,18 @@ package com.amnex.uc61.service;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import com.amnex.uc61.web.ApiException;
+import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Synthetic sample needs, and a reset so the demo can be rehearsed again and again. */
 @Service
 public class DemoDataService {
     private final JdbcClient jdbc;
+    // Only the ephemeral CI stack can opt in; this is off in normal deployments.
+    @Value("${RELIEFMATCH_CI_RESET:false}") private boolean ciReset;
+    @Value("${app.show-demo-password:false}") private boolean demoMode;
 
     public DemoDataService(JdbcClient jdbc) {
         this.jdbc = jdbc;
@@ -30,6 +36,9 @@ public class DemoDataService {
      */
     @Transactional
     public void reset() {
+        jdbc.sql("LOCK TABLE app_user IN SHARE ROW EXCLUSIVE MODE").update();
+        int nonDemo = jdbc.sql("SELECT count(*) FROM app_user WHERE created_via IS DISTINCT FROM 'SEED'").query(Integer.class).single();
+        if(!(ciReset && demoMode)) throw new ApiException(HttpStatus.CONFLICT,"Reset is disabled to preserve donation history and audit records. Only a separate disposable CI test database may reset.");
         jdbc.sql("DELETE FROM notification").update();
         jdbc.sql("DELETE FROM stored_file").update();
         jdbc.sql("DELETE FROM standby").update();

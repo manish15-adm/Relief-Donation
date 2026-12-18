@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type BoardData, type Camp, type FeedItem, type Need } from './api';
+import { api, type BoardData, type Camp, type FeedItem, type Need, type User } from './api';
 import { DangerNote, DangerTag } from './Danger';
 import { worstZoneAt } from './geo';
 import { CountUp } from './anim';
 import { IconBox, IconCheck, IconList, IconTruck, IconUsers, ItemBadge } from './Icons';
 import MapView, { type MapPoint } from './MapView';
 import { Page } from './Page';
+import { OperationsPanel } from './Tracking';
+import { Link } from './router';
 
 const fmt = (n: number) => n.toLocaleString('en-IN');
 const METHOD_TEXT: Record<string, string> = {
@@ -13,7 +15,7 @@ const METHOD_TEXT: Record<string, string> = {
 };
 
 /** FR-005: live met / unmet board, refreshed every 5 seconds. */
-export default function Board() {
+export default function Board({user}:{user:User}) {
   const [data, setData] = useState<BoardData | null>(null);
   const [camps, setCamps] = useState<Camp[]>([]);
   const [error, setError] = useState('');
@@ -106,6 +108,8 @@ export default function Board() {
       )}
     >
       {error && <div className="error">{error}</div>}
+      {["COORDINATOR","ADMIN"].includes(user.role)&&<div className="feature-callout"><div><b>Relief command centre</b><p>Monitor active pickups, transport capacity and verified handovers.</p></div><Link to="command-centre" className="primary">Open command centre →</Link></div>}
+      <OperationsPanel user={user} />
       <div className="ops">
         <div className="ops-map">
           <div className="map-card">

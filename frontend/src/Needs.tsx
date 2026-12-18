@@ -432,7 +432,7 @@ export function VerifyNeeds() {
   const urgent = (reviews ?? []).filter((r) => r.need.priority === 'HIGH').length;
 
   return (
-    <Page title="Verify"
+    <Page visualTab={tab} title="Verify"
       sub="Check each request with the camp, correct it if needed, then publish it to donors. Near matches and new camp locations wait for your decision too."
       aside={(
         <div className="band-stats">

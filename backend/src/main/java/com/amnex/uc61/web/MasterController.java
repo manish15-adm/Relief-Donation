@@ -12,6 +12,8 @@ import com.amnex.uc61.web.Dto.CampDecision;
 import com.amnex.uc61.web.Dto.CampRequest;
 import com.amnex.uc61.web.Dto.CampView;
 import java.util.LinkedHashMap;
+import java.time.LocalDate;
+import org.springframework.web.bind.annotation.RequestParam;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -201,9 +203,11 @@ public class MasterController {
     }
 
     @GetMapping("/audit")
-    public List<Map<String, Object>> auditTrail(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user) {
-        AuthService.requireRole(user, "COORDINATOR", "ADMIN");
-        return audit.latest();
+    public List<Map<String, Object>> auditTrail(@RequestAttribute(CurrentUser.REQUEST_ATTRIBUTE) CurrentUser user,
+        @RequestParam(name="before",required=false) Long before,@RequestParam(name="search",required=false) String search,
+        @RequestParam(name="from",required=false) LocalDate from,@RequestParam(name="to",required=false) LocalDate to) {
+        AuthService.requireRole(user, "ADMIN");
+        return audit.latest(before,search,from,to);
     }
 
     /** Back to the starting data, for demo rehearsals. Removes what was added, keeps the settings. */

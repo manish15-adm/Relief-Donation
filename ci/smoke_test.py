@@ -118,22 +118,23 @@ def _():
     api("POST", "/admin/reset-demo", token=T["admin"])
 
 
-@step("a donor signs in with a mobile number: created the first time, reused after, wrong year refused")
+@step("a donor registers once, logs in with the same phone, and incorrect password is refused")
 def _():
     phone = "98" + RUN + "01"
-    first = api("POST", "/auth/donor", {"phone": phone, "name": "Nisha Trivedi", "birthYear": "1988"})
+    first = api("POST", "/auth/donor", {"phone": phone, "name": "Nisha Trivedi", "mode": "register", "password": "TestDonor1988!"})
     check(first["created"] is True and first["user"]["profileComplete"] is False, "created")
-    again = api("POST", "/auth/donor", {"phone": "+91 " + phone, "birthYear": "1988"})
-    check(again["created"] is False, "reused")
-    api("POST", "/auth/donor", {"phone": phone, "birthYear": "1990"}, expect=401)
-    api("POST", "/auth/donor", {"phone": "12345", "name": "x", "birthYear": "1988"}, expect=400)
+    again = api("POST", "/auth/donor", {"phone": "+91 " + phone, "password": "TestDonor1988!"})
+    check(again["created"] is False and again["user"]["id"] == first["user"]["id"], "reused same donor account")
+    api("POST", "/auth/donor", {"phone": "+91 " + phone, "name": "Duplicate", "password": "TestDonor1988!", "mode": "register"}, expect=409)
+    api("POST", "/auth/donor", {"phone": phone, "password": "WrongPassword1990!"}, expect=401)
+    api("POST", "/auth/donor", {"phone": "12345", "name": "x", "password": "TestDonor1988!"}, expect=400)
     T["nisha"] = again["token"]
     me = api("PUT", "/auth/profile", {"displayName": "Nisha Trivedi", "phone": phone, "areaName": "Vadodara - Alkapuri",
                                       "address": "14 Sample Flats", "lat": 22.31, "lon": 73.17}, T["nisha"])
     check(me["profileComplete"] and me["phone"] == phone, "contact details saved")
     U["nisha"] = me
     box = api("GET", "/auth/inbox", token=T["nisha"])
-    check(box["unread"] == 1 and "year of birth" in box["items"][0]["body"], "welcome message with the sign-in details")
+    check(box["unread"] == 1 and "password" in box["items"][0]["body"], "welcome message with the sign-in details")
 
 
 @step("a volunteer registers, waits for approval, is approved by the admin and signs in")
@@ -371,7 +372,7 @@ def camp_ids():
 
 
 def new_donor(n, lat=23.012, lon=72.562):
-    r = api("POST", "/auth/donor", {"phone": f"96{RUN}{n:02d}", "name": f"Standby Donor {n}", "birthYear": "1990"})
+    r = api("POST", "/auth/donor", {"phone": f"96{RUN}{n:02d}", "name": f"Standby Donor {n}", "mode": "register", "password": "TestDonor1990!"})
     T[f"sd{n}"] = r["token"]
     return {"channel": "TEXT", "lat": lat, "lon": lon, "areaName": "Test area", "corporate": False}
 
@@ -568,7 +569,7 @@ def _():
     check(r["user"]["role"] == "TRANSPORT" and r["user"]["partnerId"] == partners[0]["id"], "approved transport partner signs in")
     api("GET", "/pickups", token=r["token"])
     api("POST", "/auth/login", {"username": "meera" + RUN, "password": "move-goods-2026"}, expect=403)
-    d = api("POST", "/auth/donor", {"phone": "95" + RUN + "01", "name": "Live Donor", "birthYear": "1991"})
+    d = api("POST", "/auth/donor", {"phone": "95" + RUN + "01", "name": "Live Donor", "mode": "register", "password": "TestDonor1991!"})
     check(d["user"]["role"] == "DONOR" and not d["user"]["profileComplete"], "a donor is in at once, with no approval")
     me = api("PUT", "/auth/location", {"lat": 19.0760, "lon": 72.8777, "areaName": "Mumbai, Maharashtra"}, d["token"])
     check(me["areaName"] == "Mumbai, Maharashtra" and me["profileComplete"] and abs(me["lat"] - 19.076) < 0.001, "live location fills in the area")
@@ -589,7 +590,7 @@ def _():
     def donor(i):
         try:
             t0 = time.time()
-            who = api("POST", "/auth/donor", {"phone": f"97{RUN}{i:02d}", "name": f"Load Donor {i}", "birthYear": "1985"})
+            who = api("POST", "/auth/donor", {"phone": f"97{RUN}{i:02d}", "name": f"Load Donor {i}", "mode": "register", "password": "TestDonor1985!"})
             text = "10 litres drinking water" if i % 2 == 0 else "20 tarpaulin sheets"
             o = api("POST", "/offers", {"channel": "TEXT", "text": text, "lat": 23.26, "lon": 69.69, "areaName": "Bhuj - Mirzapar", "corporate": False}, who["token"])
             api("GET", "/board", token=who["token"])

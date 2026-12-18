@@ -233,3 +233,33 @@ html[data-theme=tarp] .cat-clothing{background:#dcf6eb;color:#075442}
 html{scroll-padding-top:90px;scroll-padding-bottom:86px}
 .app{overflow-anchor:none}
 .app :is(button,a,input,select,textarea){scroll-margin-block:12px}
+
+/* Donor-first sign-in. Only one credential form at a time. */
+.civic-login.login-single{max-width:1080px}
+.login-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.94fr);gap:clamp(20px,3vw,42px);padding:clamp(20px,3vw,38px);align-items:center}
+.login-form{min-width:0}
+.login-form h1{font-size:clamp(1.8rem,3vw,2.55rem);margin:0 0 .5rem;line-height:1.15}
+.login-lead{margin:0 0 1rem}
+.login-visual{align-self:stretch;display:grid;min-width:0;align-items:center}
+.login-image{width:100%;aspect-ratio:4/5;overflow:hidden;border-radius:18px;background:var(--surface-2)}
+.login-image img{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
+.staff-access{margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--line)}
+.staff-access h3{margin:0 0 .65rem;color:var(--ink);font-size:.96rem;font-weight:700}
+.staff-access-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.staff-access-link{display:flex;align-items:center;gap:8px;padding:.65rem .75rem;min-height:46px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;background:var(--surface-2);font-size:.86rem;font-weight:650;line-height:1.3}
+.staff-access-link:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
+.staff-access-link span{flex:1;min-width:0;overflow-wrap:anywhere}
+.staff-access-link svg{flex:none;color:var(--brand)}
+.staff-register{margin-top:1rem}
+.back-donor{display:inline-block;font-size:.9rem;margin-bottom:1rem}
+@media(max-width:760px){
+ .login-layout{grid-template-columns:1fr;gap:20px}
+ .login-visual{grid-row:2}
+ .login-image{aspect-ratio:16/9}
+}
+@media(max-width:480px){
+ .staff-access-link{min-height:46px;padding:.6rem;gap:6px}
+ .staff-access-link svg:last-child{display:none}
+ .donor-mode button{padding:.65rem .5rem;font-size:.88rem;min-width:0}
+}
+@media(max-width:325px){.staff-access-grid{grid-template-columns:1fr}}
