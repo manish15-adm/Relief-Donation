@@ -54,7 +54,7 @@ export default function MapView(props: Props) {
     getConfig().then((cfg) => {
       if (!alive) return;
       setKey(cfg.googleMapsKey || '');
-      setMode(cfg.googleMapsKey ? 'google' : 'tiles');
+      setMode(cfg.googleMapsKey ? 'google' : 'sketch');
     });
     return () => { alive = false; };
   }, []);
